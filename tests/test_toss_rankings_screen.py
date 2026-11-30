@@ -124,8 +124,11 @@ def test_섹터를_고르면_구성_종목을_시총순으로_보인다():
     with patch.object(toss_api, "get_sector_rankings", return_value=_sector_payload()), \
          patch.object(toss_api, "get_sectors", return_value=_sectors()), \
          patch.object(toss_api, "get_sector_stocks", return_value=stocks) as m, \
-         patch("modules.manage.toss_rankings.Prompt.ask", side_effect=["1", "9", "1", ""]):
-        _, text = _render(TR.show_sector_rankings)
+         patch("modules.manage.toss_rankings.Prompt.ask", side_effect=["1", "9", "1"]):
+        #  구성 종목 뒤에 번호를 또 물으면 side_effect 가 바닥나 StopIteration 으로 실패한다.
+        ok, text = _render(TR.show_sector_rankings)
+    assert ok is True, "구성 종목을 한 번 보여 주면 하위 메뉴로 돌아간다"
+    assert m.call_count == 1
     assert m.call_args[0] == ("100", "KR")
     assert "표의 번호를 입력하세요" in text
     assert "반도체 구성 종목" in text and "388.04조" in text and "1.04조" in text

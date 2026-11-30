@@ -253,6 +253,9 @@ def show_sector_rankings():
             continue
         r = next(x for x in rows if str(x.get('rank')) == sel.strip())
         _show_sector_stocks(str(r.get('sectorId')), str(r.get('name', '')), watch, held)
+        #  한 번 보여 주고 하위 메뉴로 — 구성 종목 표가 섹터 표를 화면 밖으로 밀어내 번호를 다시 볼 수 없다
+        #  (6-1 테마 순위의 종목 진단과 같은 흐름).
+        return True
 
 
 def show_toss_rankings():
