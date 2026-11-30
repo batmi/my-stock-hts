@@ -163,3 +163,40 @@ def test_토스_모드에서는_메뉴_9번이_열린다(monkeypatch):
          patch.object(theme_analysis.utils, "clear_screen", lambda: None):
         theme_analysis.run_theme_analysis()
     assert seen['disabled'] == set()
+
+
+def _spy_progress(seen):
+    """TR._progress 를 감싸 task 별 (설명, 완료, 총량)을 끝난 시점에 모은다."""
+    real = TR._progress
+
+    class _Spy:
+        def __enter__(self):
+            self.p = real().__enter__()
+            return self.p
+
+        def __exit__(self, *exc):
+            seen.extend((t.description, t.completed, t.total) for t in self.p.tasks)
+            return self.p.__exit__(*exc)
+
+    return _Spy
+
+
+def test_조회_동안_진행바가_돌고_끝까지_찬다():
+    """오래 걸리는 조회(순위·종목명·잔고 / 순위·분류·잔고 / 구성 종목)를 진행바로 보이고, 표에는 흔적을 남기지 않는다."""
+    seen = []
+    stocks = {"stocks": [{"symbol": "005930", "name": "삼성전자", "tradingAmount": "1",
+                          "marketCapitalization": "1", "currency": "KRW"}]}
+    with patch.object(TR, "_progress", _spy_progress(seen)), \
+         patch.object(toss_api, "get_investor_trading_rankings", return_value=_ranking_payload()), \
+         patch.object(toss_api, "get_sector_rankings", return_value=_sector_payload()), \
+         patch.object(toss_api, "get_sectors", return_value=_sectors()), \
+         patch.object(toss_api, "get_sector_stocks", return_value=stocks), \
+         patch("modules.manage.toss_rankings.Prompt.ask", side_effect=["1", "1"]):
+        _, t1 = _render(TR.show_investor_rankings)
+        _, t2 = _render(TR.show_sector_rankings)
+    descs = [d for d, _, _ in seen]
+    assert any("투자자별 순위 조회" in d for d in descs)
+    assert any("섹터 순위 조회" in d for d in descs)
+    assert any("반도체 구성 종목 조회" in d for d in descs)
+    assert all(done == total for _, done, total in seen), f"진행바가 끝까지 차지 않았다: {seen}"
+    assert "조회 중" not in t1 + t2, "진행바는 끝나면 지운다(transient)"

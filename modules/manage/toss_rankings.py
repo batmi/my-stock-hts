@@ -15,6 +15,7 @@
 import logging
 
 from rich import box
+from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
 from rich.prompt import Prompt
 from rich.table import Table
 
@@ -85,6 +86,13 @@ def _my_codes():
     return watch, held
 
 
+def _progress():
+    """조회 단계 진행바 — 다른 6-x 화면(재무 스냅샷·공시)과 같은 모양. 끝나면 지운다."""
+    return Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
+                    BarColumn(), TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+                    console=config.console, transient=True)
+
+
 def _mark(code, watch, held):
     if code in held:
         return "[bold magenta]보유[/bold magenta]"
@@ -107,21 +115,27 @@ def show_investor_rankings(count=15):
     config.console.print("\n[bold cyan][투자자별 순매수·순매도 상위] (토스 · KRX+NXT 통합 거래액)[/bold cyan]")
     config.console.print("[dim]최신 영업일만 제공됩니다. 외국인·기관은 장중 잠정치, 개인은 정규장 종료 후 "
                          "집계이며 20시경까지 바뀔 수 있습니다.[/dim]\n")
-    try:
-        res = toss_api.get_investor_trading_rankings(count=count)
-    except toss_api.TossApiError as e:
-        config.console.print(f"[red]투자자별 순위를 받지 못했습니다: {e}[/red]")
-        return False
-    if not isinstance(res, dict):
-        config.console.print("[red]투자자별 순위 응답을 해석하지 못했습니다 — '순위 없음'이 아닙니다.[/red]")
-        return False
+    #  순위 → 종목명 → 보유 잔고, 세 번을 차례로 부른다.
+    with _progress() as progress:
+        task = progress.add_task("[cyan]투자자별 순위 조회 중...[/cyan]", total=3)
+        try:
+            res = toss_api.get_investor_trading_rankings(count=count)
+        except toss_api.TossApiError as e:
+            config.console.print(f"[red]투자자별 순위를 받지 못했습니다: {e}[/red]")
+            return False
+        progress.advance(task)
+        if not isinstance(res, dict):
+            config.console.print("[red]투자자별 순위 응답을 해석하지 못했습니다 — '순위 없음'이 아닙니다.[/red]")
+            return False
 
-    symbols = []
-    for key, _ in _INVESTORS:
-        blk = res.get(key) or {}
-        symbols += [r.get('symbol') for r in (blk.get('netBuyRankings') or []) + (blk.get('netSellRankings') or [])]
-    names = _names(s for s in symbols if s)
-    watch, held = _my_codes()
+        symbols = []
+        for key, _ in _INVESTORS:
+            blk = res.get(key) or {}
+            symbols += [r.get('symbol') for r in (blk.get('netBuyRankings') or []) + (blk.get('netSellRankings') or [])]
+        names = _names(s for s in symbols if s)
+        progress.advance(task)
+        watch, held = _my_codes()
+        progress.advance(task)
 
     for key, label in _INVESTORS:
         blk = res.get(key) or {}
@@ -173,11 +187,14 @@ def _sector_index():
 
 def _show_sector_stocks(sector_id, sector_name, watch, held, limit=20):
     from brokers import toss_api
-    try:
-        res = toss_api.get_sector_stocks(sector_id, "KR")
-    except toss_api.TossApiError as e:
-        config.console.print(f"[red]구성 종목을 받지 못했습니다: {e}[/red]")
-        return
+    with _progress() as progress:
+        task = progress.add_task(f"[cyan]{sector_name} 구성 종목 조회 중...[/cyan]", total=1)
+        try:
+            res = toss_api.get_sector_stocks(sector_id, "KR")
+        except toss_api.TossApiError as e:
+            config.console.print(f"[red]구성 종목을 받지 못했습니다: {e}[/red]")
+            return
+        progress.advance(task)
     stocks = (res or {}).get('stocks') if isinstance(res, dict) else None
     if stocks is None:
         config.console.print("[red]구성 종목 응답을 해석하지 못했습니다 — '종목 없음'이 아닙니다.[/red]")
@@ -210,20 +227,28 @@ def show_sector_rankings():
     config.console.print(menu)
     pick = Prompt.ask("기간", choices=keys, default="1")
     duration, dlabel = next((d, lab) for k, d, lab in _DURATIONS if k == pick)
-    try:
-        res = toss_api.get_sector_rankings("TOP_GAINERS", "KR", duration)
-    except toss_api.TossApiError as e:
-        config.console.print(f"[red]섹터 순위를 받지 못했습니다: {e}[/red]")
-        return False
-    rows = (res or {}).get('rankings') if isinstance(res, dict) else None
-    if rows is None:
-        config.console.print("[red]섹터 순위 응답을 해석하지 못했습니다 — '순위 없음'이 아닙니다.[/red]")
-        return False
-    if not rows:
-        config.console.print("[yellow]이 기간에는 집계된 섹터 순위가 없습니다.[/yellow]")
-        return True
+    #  순위 → 섹터 분류 → 보유 잔고(표식용), 세 번을 차례로 부른다. 기간 질문은 진행바 앞에 둔다.
+    with _progress() as progress:
+        task = progress.add_task("[cyan]섹터 순위 조회 중...[/cyan]", total=3)
+        try:
+            res = toss_api.get_sector_rankings("TOP_GAINERS", "KR", duration)
+        except toss_api.TossApiError as e:
+            config.console.print(f"[red]섹터 순위를 받지 못했습니다: {e}[/red]")
+            return False
+        progress.advance(task)
+        rows = (res or {}).get('rankings') if isinstance(res, dict) else None
+        if rows is None:
+            config.console.print("[red]섹터 순위 응답을 해석하지 못했습니다 — '순위 없음'이 아닙니다.[/red]")
+            return False
+        if not rows:
+            config.console.print("[yellow]이 기간에는 집계된 섹터 순위가 없습니다.[/yellow]")
+            return True
 
-    index = _sector_index()
+        index = _sector_index()
+        progress.advance(task)
+        watch, held = _my_codes()
+        progress.advance(task)
+
     rows = rows[:30]
     table = Table(title=f"{dlabel} 등락률 상위", title_justify="left", box=box.SIMPLE_HEAVY, header_style="bold")
     table.add_column("#", justify="right", width=3)
@@ -242,7 +267,6 @@ def show_sector_rankings():
                       _won(r.get('marketCapitalization')))
     config.console.print(table)
 
-    watch, held = _my_codes()
     choices = [str(r.get('rank')) for r in rows if r.get('rank') is not None]
     while True:
         sel = Prompt.ask("구성 종목을 볼 섹터 번호 [dim](끝내려면 Enter)[/dim]", default="", show_default=False)
