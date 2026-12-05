@@ -185,9 +185,12 @@ def test_새_엔드포인트는_스펙의_한도_그룹으로_부른다():
 
 def test_쓰는_그룹은_모두_한도_표에_있다():
     """표에 없으면 config.TOSS_TX_PER_SECOND(10)로 돈다 — 실측한 적 없는 값이다."""
-    for g in ("STOCK_TRADING_TREND", "TRANSACTION", "SECTOR", "SECTOR_RANKING"):
+    #  2026-12-05 파이 `toss_tps_probe.py --limits` 로 읽은 서버 한도(X-RateLimit-Limit). 이보다 높게 잡으면 429 다.
+    #  (종전엔 미실측이라 STOCK_TRADING_TREND 를 같은 태그의 STOCK 5 이하로 묶었는데, 서버 한도는 10 이었다.)
+    measured = {"STOCK_TRADING_TREND": 10, "TRANSACTION": 5, "SECTOR": 5, "SECTOR_RANKING": 5}
+    for g, server in measured.items():
         assert g in toss_api._GROUP_RPS, g
-    assert toss_api._GROUP_RPS["STOCK_TRADING_TREND"] <= toss_api._GROUP_RPS["STOCK"]
+        assert toss_api._GROUP_RPS[g] <= server, f"{g}: 설정 {toss_api._GROUP_RPS[g]} > 서버 한도 {server}"
 
 
 # ------------------------------------------------------------------ 증권 입출고(보유분 복원 진단)

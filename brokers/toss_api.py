@@ -60,17 +60,18 @@ _GROUP_RPS = {
     #  초과 시엔 429 그룹 쿨다운이 방어한다. (지수는 4종 이하 소량 호출이라 낮아도 무해)
     "MARKET_INDICATOR": 5,
     "MARKET_INDICATOR_CHART": 3,
-    # [2026-11-08] 표에 없던 그룹 — 없으면 기본값(TOSS_TX_PER_SECOND=10)으로 돌았다. 전부 미실측이라
-    #  보수적으로 잡고, 실측은 파이에서 `tools/toss_tps_probe.py --limits`(그룹당 1회 호출로 서버의
-    #  X-RateLimit-Limit 헤더를 읽는다)로 한다. 맥북에서 돌리면 토큰 재발급이 파이의 토큰을 무효화한다.
-    #   STOCK_TRADING_TREND: 종목 수급·공매도(1.2.14부터 사용, 종목당 5분 캐시). 같은 Stock Info 태그의
-    #                        STOCK 실측 5에 맞춘다.
-    #   TRANSACTION:         거래내역(1.2.28) — 정지 중 입출금 대조에 하루 1~2회, 페이지 몇 장.
-    #   SECTOR/SECTOR_RANKING: 섹터(1.2.28) — 화면에서 사람이 고를 때만.
-    "STOCK_TRADING_TREND": 5,
-    "TRANSACTION": 3,
-    "SECTOR": 3,
-    "SECTOR_RANKING": 3,
+    # [2026-11-08] 표에 없던 그룹 — 없으면 기본값(TOSS_TX_PER_SECOND=10)으로 돌았다.
+    # [2026-12-05] 파이에서 `tools/toss_tps_probe.py --limits`(그룹당 1회 호출로 서버의 X-RateLimit-Limit
+    #  헤더를 읽는다)로 실측해 서버 한도에 맞췄다(다른 실측 그룹과 같은 규약). 맥북에서 돌리면 토큰
+    #  재발급이 파이의 토큰을 무효화한다.
+    #   STOCK_TRADING_TREND: 종목 수급·공매도(1.2.14부터 사용, 종목당 5분 캐시). 실측 10 (종전 5 — 같은
+    #                        Stock Info 태그의 STOCK 5에 맞춘 추정이었다).
+    #   TRANSACTION:         거래내역(1.2.28) — 정지 중 입출금 대조에 하루 1~2회, 페이지 몇 장. 실측 5.
+    #   SECTOR/SECTOR_RANKING: 섹터(1.2.28) — 화면에서 사람이 고를 때만. 실측 5.
+    "STOCK_TRADING_TREND": 10,
+    "TRANSACTION": 5,
+    "SECTOR": 5,
+    "SECTOR_RANKING": 5,
 }
 
 _rate_lock = threading.Lock()
