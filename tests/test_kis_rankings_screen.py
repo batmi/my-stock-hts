@@ -128,6 +128,14 @@ def test_첫_가집계_입력_전에는_외국인도_확정치다():
     _, text = _investors(MON_0920, fake)
     assert "12-07 가집계" not in text, "09:30 입력 전 가집계는 오늘 것인지 알 수 없다"
     assert "외국인 · 12-04 확정" in text and "기관 · 12-04 확정" in text
+    assert "직전 거래일(12-04) 값입니다" in text, "가집계가 없어도 18시 전이면 직전 거래일이라고 알린다"
+
+
+def test_직전_거래일_규칙은_시각과_상관없이_머리말에_적는다():
+    fake, _ = _call_api()
+    for now in (MON_0920, MON_1030, MON_1900):
+        _, text = _investors(now, fake)
+        assert "거래일 18시 전에는 직전 거래일 값입니다" in text, now
 
 
 def test_18시_이후는_세_투자자_모두_오늘_확정치다():
@@ -137,6 +145,7 @@ def test_18시_이후는_세_투자자_모두_오늘_확정치다():
     for label in ("외국인", "기관", "개인"):
         assert f"{label} · 12-07 확정 (후보 6종목 안의 순위)" in text
     assert "12-07 가집계" not in text
+    assert "오늘 값이 아니라" not in text, "18시 이후는 오늘 확정치다"
     assert "7,875.0억" in _line(text, "SK하이닉스(000660)"), "확정치는 가집계(2,992.5억)와 다르다"
     assert "1,641.0억" in _line(text, "삼성전기(009150)")
 
@@ -146,6 +155,7 @@ def test_휴장일은_가장_최근_거래일_확정치다():
     inv = {c: rows[1:] for c, rows in INV.items()}           # 토요일 — 마지막 행이 12-04
     _, text = _investors(datetime(2026, 12, 5, 11, 0), fake, inv=inv, holiday=True)
     assert "외국인 · 12-04 확정" in text and "가집계 (" not in text
+    assert "오늘 값이 아니라" not in text, "휴장일의 12-04 는 가장 최근 거래일이지 '늦은 값'이 아니다"
 
 
 def test_가집계를_못_받으면_받지_못했다고_말하고_나머지는_그린다():

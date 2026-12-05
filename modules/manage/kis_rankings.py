@@ -157,7 +157,9 @@ def show_investor_rankings(count=15, now=None):
 
     config.console.print("\n[bold cyan][투자자별 순매수·순매도 상위] (한투 · KRX 정규장)[/bold cyan]")
     config.console.print("[dim]장중 외국인·기관은 증권사 가집계(추정치)이고, 확정 순위는 가집계·거래대금 상위 "
-                         "종목을 하나씩 확인해 매긴 것이라 전 종목 순위가 아닙니다.[/dim]\n")
+                         "종목을 하나씩 확인해 매긴 것이라 전 종목 순위가 아닙니다.[/dim]")
+    config.console.print(f"[dim]확정치(개인 포함)는 장 종료 후 집계라 거래일 {_SETTLED_HOUR}시 전에는 "
+                         f"직전 거래일 값입니다. 표 제목의 날짜가 기준일입니다.[/dim]\n")
 
     with _progress() as progress:
         task = progress.add_task("[cyan]가집계·거래대금 순위 조회 중...[/cyan]", total=6)
@@ -209,9 +211,10 @@ def show_investor_rankings(count=15, now=None):
         print_investor_table(f"{label} · {_mmdd(base)} 확정 (후보 {len(rows)}종목 안의 순위)",
                              buys, sells, names, watch, held)
 
-    if any(live.values()) and base:
-        config.console.print(f"[dim]개인 등 확정 표는 장 종료 후 집계라 {_SETTLED_HOUR}시 전에는 "
-                             f"직전 거래일({_mmdd(base)}) 값입니다.[/dim]")
+    #  가집계가 아직 없는 09:40 전에도 세 표 모두 직전 거래일 값이다 — 가집계 여부와 상관없이 알린다.
+    if skip_today and base:
+        config.console.print(f"[yellow]지금은 {_SETTLED_HOUR}시 전이라 확정 표(개인 포함)는 오늘 값이 아니라 "
+                             f"직전 거래일({_mmdd(base)}) 값입니다.[/yellow]")
     if failed:
         config.console.print(f"[yellow]{failed}종목은 투자자 확정치를 받지 못해 순위에서 빠졌습니다.[/yellow]")
     if vr_failed:
