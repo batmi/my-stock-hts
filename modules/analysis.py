@@ -1806,10 +1806,12 @@ def _get_master_stock_list(market_type):
         url = "https://new.real.download.dws.co.kr/common/master/kospi_code.mst.zip"
         filename = "kospi_code.mst"
         _MST_GRP_OFFSET = 227    # 개행 제거 후 뒤에서 227바이트 지점이 증권그룹구분코드(아래 주석)
+        _MST_MARCAP_OFFSET = 212  # 그 지점부터 212번째 = '시가총액'(억)
     else:
         url = "https://new.real.download.dws.co.kr/common/master/kosdaq_code.mst.zip"
         filename = "kosdaq_code.mst"
         _MST_GRP_OFFSET = 221
+        _MST_MARCAP_OFFSET = 206  # '전일기준 시가총액 (억)'
 
     zip_path = os.path.join(base_dir, f"{filename}.zip")
     extract_path = os.path.join(base_dir, filename)
@@ -1883,15 +1885,23 @@ def _get_master_stock_list(market_type):
                         #  고정폭이라 뒤에서 센다. 개행을 먼저 떼야 한 칸씩 밀리지 않는다
                         #  (오프셋은 실측 확정 — KOSPI 227 / KOSDAQ 221에서 전 레코드 유효:
                         #   코스피 2,559건·코스닥 1,820건 모두 정상 코드로 파싱된다).
+                        #  [추가 2026-12-05] 같은 고정폭 뒷단에서 지수업종 대·중분류(4자리, 0000=없음)와
+                        #   전일 기준 시가총액(억, 9자리)도 읽는다 — 한투 모드 6-9 업종 순위의 구성 종목용.
+                        #   오프셋은 한투 공식 예제(kis_kospi/kosdaq_code_mst.py field_specs)에서 셌고
+                        #   실측(삼성전자 0027·0013, 에코프로비엠 1009·1028)으로 맞췄다.
                         try:
-                            body = line.rstrip(b'\r\n')
-                            grp = body[-_MST_GRP_OFFSET:][0:2].decode('cp949', 'ignore').strip()
+                            tail = line.rstrip(b'\r\n')[-_MST_GRP_OFFSET:].decode('cp949', 'ignore')
+                            grp = tail[0:2].strip()
+                            lcls, mcls = tail[3:7].strip(), tail[7:11].strip()
+                            mc = tail[_MST_MARCAP_OFFSET:_MST_MARCAP_OFFSET + 9].strip()
+                            marcap = int(mc) if mc.isdigit() else None
                         except Exception:
-                            grp = ""
+                            grp, lcls, mcls, marcap = "", "", "", None
 
                         # [수정] 영문이 포함된 최신 ETF(예: 0080G0)를 지원하기 위해 숫자로 시작하는 6자리 영문/숫자 코드로 완화
                         if len(code) == 6 and code[0].isdigit() and code.isalnum():
-                            stock_list.append({'code': code, 'name': name, 'grp': grp})
+                            stock_list.append({'code': code, 'name': name, 'grp': grp,
+                                               'lcls': lcls, 'mcls': mcls, 'marcap_eok': marcap})
                     except Exception:
                         continue
     except Exception as e:

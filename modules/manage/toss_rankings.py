@@ -1,5 +1,5 @@
 # modules/manage/toss_rankings.py
-"""[6-9] 투자자 순매수 · 섹터 순위 (토스 Open API 1.2.28, 토스 모드 전용).
+"""[6-9] 투자자 순매수 · 섹터 순위 (토스 Open API 1.2.28). 한투 모드는 kis_rankings 가 같은 자리를 채운다.
 
 - 투자자별 순매수·순매도 상위: 외국인·기관·개인 각각, KRX·NXT 통합 거래액
 - 섹터 등락 순위: 토스 자체 섹터 분류의 기간 등락률 상위 → 구성 종목(시가총액순)
@@ -31,8 +31,13 @@ _DEPTH_LABEL = {0: "대", 1: "중", 2: "소"}
 
 
 def available():
-    """이 화면을 쓸 수 있는 모드인가 — 토스 모드에서만 이 장부가 있다(메뉴 회색 판단용)."""
-    return bool(getattr(config.session, 'is_toss', False))
+    """이 화면을 쓸 수 있는 모드인가(메뉴 회색 판단용).
+
+    토스 모드는 토스 순위 API, 한투 시세 키가 있는 모드(2 실전 · 1 가상투자는 VIRT 키를 real 슬롯에
+    넣는다)는 한투판(kis_rankings)을 쓴다. 키가 없으면 어느 쪽도 부를 수 없다.
+    """
+    s = config.session
+    return bool(getattr(s, 'is_toss', False) or getattr(s, 'real_app_key', ''))
 
 
 def _num(v):
@@ -160,32 +165,38 @@ def show_investor_rankings(count=15):
             config.console.print(f"[red]{label}: 응답을 해석하지 못했습니다 — '순위 없음'이 아닙니다.[/red]\n")
             continue
         ranked_at, buys, sells = blk
-        table = Table(title=f"{label} · 기준 {_when(ranked_at)}", title_justify="left",
-                      box=box.SIMPLE_HEAVY, header_style="bold")
-        table.add_column("#", justify="right", width=3)
-        table.add_column("순매수 종목", width=22, no_wrap=True)
-        table.add_column("금액", justify="right", width=10)
-        table.add_column("", width=4)
-        table.add_column("순매도 종목", width=22, no_wrap=True)
-        table.add_column("금액", justify="right", width=10)
-        table.add_column("", width=4)
         if not buys and not sells:
             config.console.print(f"[yellow]{label}: 지금은 토스가 이 투자자 순위를 제공하지 않습니다.[/yellow]\n")
             continue
-        for i in range(max(len(buys), len(sells))):
-            b = buys[i] if i < len(buys) else {}
-            s = sells[i] if i < len(sells) else {}
-            bc, sc = str(b.get('symbol') or ''), str(s.get('symbol') or '')
-            table.add_row(
-                str(i + 1),
-                _label(bc, names) if bc else "",
-                f"[red]{_won(b.get('netBuyAmount'))}[/red]" if bc else "",
-                _mark(bc, watch, held),
-                _label(sc, names) if sc else "",
-                f"[blue]{_won(s.get('netSellAmount'))}[/blue]" if sc else "",
-                _mark(sc, watch, held))
-        config.console.print(table)
+        print_investor_table(f"{label} · 기준 {_when(ranked_at)}",
+                             [(str(b.get('symbol') or ''), b.get('netBuyAmount')) for b in buys],
+                             [(str(s.get('symbol') or ''), s.get('netSellAmount')) for s in sells],
+                             names, watch, held)
     return True
+
+
+def print_investor_table(title, buys, sells, names, watch, held):
+    """순매수·순매도를 나란히 놓은 표 하나. buys/sells = [(종목코드, 원 금액)] — 한투판(kis_rankings)도 쓴다."""
+    table = Table(title=title, title_justify="left", box=box.SIMPLE_HEAVY, header_style="bold")
+    table.add_column("#", justify="right", width=3)
+    table.add_column("순매수 종목", width=28, no_wrap=True)
+    table.add_column("금액", justify="right", width=10)
+    table.add_column("", width=4)
+    table.add_column("순매도 종목", width=28, no_wrap=True)
+    table.add_column("금액", justify="right", width=10)
+    table.add_column("", width=4)
+    for i in range(max(len(buys), len(sells))):
+        bc, ba = buys[i] if i < len(buys) else ("", None)
+        sc, sa = sells[i] if i < len(sells) else ("", None)
+        table.add_row(
+            str(i + 1),
+            _label(bc, names) if bc else "",
+            f"[red]{_won(ba)}[/red]" if bc else "",
+            _mark(bc, watch, held),
+            _label(sc, names) if sc else "",
+            f"[blue]{_won(sa)}[/blue]" if sc else "",
+            _mark(sc, watch, held))
+    config.console.print(table)
 
 
 def _sector_index():
@@ -306,18 +317,28 @@ def show_sector_rankings():
 
 
 def show_toss_rankings():
-    """[6-9] 하위 메뉴."""
+    """[6-9] 하위 메뉴. 토스 모드는 이 모듈의 화면, 한투 모드는 kis_rankings 의 화면을 연다."""
     if not available():
-        config.console.print("[yellow]토스 모드(--mode 3)에서만 제공됩니다.[/yellow]")
+        config.console.print("[yellow]API 키가 없어 이 화면을 쓸 수 없습니다.[/yellow]")
         return False
     from core import context
+    is_toss = bool(getattr(config.session, 'is_toss', False))
+    if is_toss:
+        show_investors, show_sectors = show_investor_rankings, show_sector_rankings
+        title = "투자자 순매수 · 섹터 순위 (토스)"
+        items = [("1", "투자자별 순매수·순매도 상위", "Investor Net-Buy Ranking"),
+                 ("2", "섹터 등락 순위", "Sector Ranking")]
+    else:
+        from modules.manage import kis_rankings
+        show_investors, show_sectors = kis_rankings.show_investor_rankings, kis_rankings.show_sector_rankings
+        title = "투자자 순매수 · 업종 순위 (한투)"
+        items = [("1", "투자자별 순매수·순매도 상위", "Investor Net-Buy Ranking"),
+                 ("2", "업종 등락 순위", "Industry Ranking")]
     base_len = len(context.USER_ACTION_BREADCRUMB)
-    items = [("1", "투자자별 순매수·순매도 상위", "Investor Net-Buy Ranking"),
-             ("2", "섹터 등락 순위", "Sector Ranking")]
     last = "1"
     while True:
         context.USER_ACTION_BREADCRUMB = context.USER_ACTION_BREADCRUMB[:base_len]
-        choice = utils.show_menu("투자자 순매수 · 섹터 순위 (Toss)", items, default_choice=last)
+        choice = utils.show_menu(title, items, default_choice=last)
         if choice.lower() in ('b', 'q'):
             context.USER_ACTION_BREADCRUMB = context.USER_ACTION_BREADCRUMB[:base_len]
             return True
@@ -326,8 +347,8 @@ def show_toss_rankings():
             continue
         context.USER_ACTION_BREADCRUMB.append(f"[{choice}] {names[choice]}")
         if choice == '1':
-            show_investor_rankings()
+            show_investors()
         else:
-            show_sector_rankings()
+            show_sectors()
         last = choice
         utils.pause()

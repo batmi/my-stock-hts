@@ -1986,9 +1986,9 @@ def run_theme_analysis():
             ("6", "공시 모니터링", "Disclosure Monitoring"),
             ("7", "수급 · 물량 신호", "Supply-Demand & Overhang"),
             ("8", "재무 스냅샷", "Financial Snapshot"),
-            ("9", "투자자 순매수 · 섹터 순위", "Investor & Sector Ranking (Toss)")
+            ("9", "투자자 순매수 · 섹터 순위", "Investor & Sector Ranking")
         ]
-        #  [9] 은 토스 1.2.28 거래소 순위 API 라 토스 모드에서만 연다 — 다른 모드에서는 회색(선택 불가).
+        #  [9] 는 토스 모드면 토스 순위 API, 한투 키가 있는 모드면 한투판(kis_rankings)으로 연다 — 키가 없으면 회색.
         from modules.manage import toss_rankings
         disabled = set() if toss_rankings.available() else {"9"}
         if last_choice in disabled:

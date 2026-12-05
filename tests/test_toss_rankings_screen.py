@@ -198,7 +198,7 @@ def test_섹터_순위와_구성_종목_형태가_어긋나면_해석_불가로_
         assert "구성 종목 응답을 해석하지 못했습니다" in text
 
 
-def test_토스_모드가_아니면_메뉴_9번은_회색이다():
+def test_토스도_한투_키도_없으면_메뉴_9번은_회색이다(monkeypatch):
     from modules import theme_analysis
     seen = {}
 
@@ -208,10 +208,39 @@ def test_토스_모드가_아니면_메뉴_9번은_회색이다():
         return "b"
 
     assert config.session.is_toss is False
+    monkeypatch.setattr(config.session, "real_app_key", "", raising=False)
     with patch.object(theme_analysis.utils, "show_menu", fake_menu), \
          patch.object(theme_analysis.utils, "clear_screen", lambda: None):
         theme_analysis.run_theme_analysis()
     assert "9" in seen['keys'] and seen['disabled'] == {"9"}
+
+
+def test_한투_키가_있으면_메뉴_9번이_열리고_한투판으로_간다(monkeypatch):
+    from modules import theme_analysis
+    from modules.manage import kis_rankings
+    seen = {}
+
+    def fake_menu(title, items, default_choice="1", disabled=None, **k):
+        seen['disabled'] = set(disabled or ())
+        return "b"
+
+    monkeypatch.setattr(config.session, "is_toss", False, raising=False)
+    monkeypatch.setattr(config.session, "real_app_key", "KEY", raising=False)
+    with patch.object(theme_analysis.utils, "show_menu", fake_menu), \
+         patch.object(theme_analysis.utils, "clear_screen", lambda: None):
+        theme_analysis.run_theme_analysis()
+    assert seen['disabled'] == set()
+
+    called = []
+    menus = iter(["1", "2", "b"])
+    with patch.object(TR.utils, "show_menu", lambda title, items, **k: (seen.setdefault('title', title), next(menus))[1]), \
+         patch.object(TR.utils, "pause", lambda *a, **k: None), \
+         patch.object(kis_rankings, "show_investor_rankings", lambda: called.append("inv")), \
+         patch.object(kis_rankings, "show_sector_rankings", lambda: called.append("sec")), \
+         patch.object(TR, "show_investor_rankings", lambda: called.append("toss")):
+        TR.show_toss_rankings()
+    assert called == ["inv", "sec"], "한투 모드는 토스 화면이 아니라 한투판을 연다"
+    assert "한투" in seen['title']
 
 
 def test_토스_모드에서는_메뉴_9번이_열린다(monkeypatch):
