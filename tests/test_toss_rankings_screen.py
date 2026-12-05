@@ -80,6 +80,26 @@ def test_해석_못_한_응답은_순위_없음이_아니다():
     assert ok is False and "받지 못했습니다" in text
 
 
+def test_투자자_블록_형태가_어긋나면_그_투자자만_해석_불가로_말한다():
+    """안쪽 형태가 어긋나도 예외로 올리지 않는다 — 올리면 메인 루프가 '시스템 오류' 텔레그램 경보를 낸다."""
+    payload: dict = _ranking_payload()     # 어긋난 형태를 일부러 넣는다
+    payload["foreigner"] = ["unexpected"]                                          # 블록이 dict 가 아님
+    payload["institution"] = {"rankedAt": None, "netBuyRankings": "oops", "netSellRankings": []}  # 목록이 list 가 아님
+    with patch.object(toss_api, "get_investor_trading_rankings", return_value=payload):
+        ok, text = _render(TR.show_investor_rankings)
+    assert ok is True
+    assert "외국인: 응답을 해석하지 못했습니다" in text
+    assert "기관: 응답을 해석하지 못했습니다" in text, "해석 불가를 '제공하지 않습니다'(빈 값)로 접지 않는다"
+    assert "개인 · 기준 10-19 20:17" in text, "다른 투자자 표는 그대로 그린다"
+
+    payload = _ranking_payload()
+    payload["individual"]["netSellRankings"] = ["005930"]                           # 항목이 dict 가 아님
+    with patch.object(toss_api, "get_investor_trading_rankings", return_value=payload):
+        ok, text = _render(TR.show_investor_rankings)
+    assert "개인: 응답을 해석하지 못했습니다" in text
+    assert "외국인 · 기준 10-20 15:41" in text
+
+
 def test_표는_135열을_넘지_않고_금액이_잘리지_않는다():
     with patch.object(toss_api, "get_investor_trading_rankings", return_value=_ranking_payload()):
         _, text = _render(TR.show_investor_rankings)
@@ -157,6 +177,25 @@ def test_섹터_목록_응답이_어긋나도_분류만_빼고_표를_그린다(
         assert ok is True, f"섹터 목록 {bad!r} 에서 화면이 멈췄다"
         assert "반도체" in text and "+1.79%" in text
         assert "IT 하드웨어" not in text
+
+
+def test_섹터_순위와_구성_종목_형태가_어긋나면_해석_불가로_말한다():
+    for bad in ({"1": {"rank": 1}}, ["반도체"], "oops"):
+        with patch.object(toss_api, "get_sector_rankings", return_value={"rankings": bad}), \
+             patch.object(toss_api, "get_sectors", return_value=_sectors()), \
+             patch("modules.manage.toss_rankings.Prompt.ask", side_effect=["1"]):
+            ok, text = _render(TR.show_sector_rankings)
+        assert ok is False, f"섹터 순위 {bad!r}"
+        assert "섹터 순위 응답을 해석하지 못했습니다" in text
+
+    for bad in ({"005930": {}}, ["005930"]):
+        with patch.object(toss_api, "get_sector_rankings", return_value=_sector_payload()), \
+             patch.object(toss_api, "get_sectors", return_value=_sectors()), \
+             patch.object(toss_api, "get_sector_stocks", return_value={"stocks": bad}), \
+             patch("modules.manage.toss_rankings.Prompt.ask", side_effect=["1", "1"]):
+            ok, text = _render(TR.show_sector_rankings)
+        assert ok is True, f"구성 종목 {bad!r}"
+        assert "구성 종목 응답을 해석하지 못했습니다" in text
 
 
 def test_토스_모드가_아니면_메뉴_9번은_회색이다():

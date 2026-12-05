@@ -101,6 +101,25 @@ def _mark(code, watch, held):
     return ""
 
 
+def _dict_rows(v):
+    """항목이 모두 dict 인 list 면 그대로, 아니면 None(해석 불가). 형태가 어긋난 응답을 예외로 올리면
+    메인 루프가 '시스템 오류' 경보를 낸다 — 화면 전용 메뉴라 '해석하지 못했다'고 말하고 끝낸다."""
+    if isinstance(v, list) and all(isinstance(r, dict) for r in v):
+        return v
+    return None
+
+
+def _investor_block(blk):
+    """투자자 블록 → (rankedAt, 순매수, 순매도). 형태가 어긋나면 None — 빈 목록('제공 안 함')과 다르다."""
+    if not isinstance(blk, dict):
+        return None
+    buys = _dict_rows(blk.get('netBuyRankings') or [])
+    sells = _dict_rows(blk.get('netSellRankings') or [])
+    if buys is None or sells is None:
+        return None
+    return blk.get('rankedAt'), buys, sells
+
+
 def _names(symbols):
     try:
         return api._toss_name_map(list(symbols))
@@ -128,20 +147,20 @@ def show_investor_rankings(count=15):
             config.console.print("[red]투자자별 순위 응답을 해석하지 못했습니다 — '순위 없음'이 아닙니다.[/red]")
             return False
 
-        symbols = []
-        for key, _ in _INVESTORS:
-            blk = res.get(key) or {}
-            symbols += [r.get('symbol') for r in (blk.get('netBuyRankings') or []) + (blk.get('netSellRankings') or [])]
+        blocks = {key: _investor_block(res.get(key) or {}) for key, _ in _INVESTORS}
+        symbols = [r.get('symbol') for b in blocks.values() if b for r in b[1] + b[2]]
         names = _names(s for s in symbols if s)
         progress.advance(task)
         watch, held = _my_codes()
         progress.advance(task)
 
     for key, label in _INVESTORS:
-        blk = res.get(key) or {}
-        buys = blk.get('netBuyRankings') or []
-        sells = blk.get('netSellRankings') or []
-        table = Table(title=f"{label} · 기준 {_when(blk.get('rankedAt'))}", title_justify="left",
+        blk = blocks[key]
+        if blk is None:
+            config.console.print(f"[red]{label}: 응답을 해석하지 못했습니다 — '순위 없음'이 아닙니다.[/red]\n")
+            continue
+        ranked_at, buys, sells = blk
+        table = Table(title=f"{label} · 기준 {_when(ranked_at)}", title_justify="left",
                       box=box.SIMPLE_HEAVY, header_style="bold")
         table.add_column("#", justify="right", width=3)
         table.add_column("순매수 종목", width=22, no_wrap=True)
@@ -199,7 +218,7 @@ def _show_sector_stocks(sector_id, sector_name, watch, held, limit=20):
             config.console.print(f"[red]구성 종목을 받지 못했습니다: {e}[/red]")
             return
         progress.advance(task)
-    stocks = (res or {}).get('stocks') if isinstance(res, dict) else None
+    stocks = _dict_rows(res.get('stocks')) if isinstance(res, dict) else None
     if stocks is None:
         config.console.print("[red]구성 종목 응답을 해석하지 못했습니다 — '종목 없음'이 아닙니다.[/red]")
         return
@@ -240,7 +259,7 @@ def show_sector_rankings():
             config.console.print(f"[red]섹터 순위를 받지 못했습니다: {e}[/red]")
             return False
         progress.advance(task)
-        rows = (res or {}).get('rankings') if isinstance(res, dict) else None
+        rows = _dict_rows(res.get('rankings')) if isinstance(res, dict) else None
         if rows is None:
             config.console.print("[red]섹터 순위 응답을 해석하지 못했습니다 — '순위 없음'이 아닙니다.[/red]")
             return False
