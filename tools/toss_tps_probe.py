@@ -232,15 +232,14 @@ def main():
         console.print("[red]토스 액세스 토큰 발급 실패 — TOSS_APP_KEY/SECRET(~/.htsrc)과 허용 IP를 확인하세요.[/red]")
         return 1
 
-    if args.limits:
-        return check_limits(token, args.symbol, toss_api)
-
     ep = ENDPOINTS[args.group]
     url = f"{config.TOSS_URL}{_path(ep, args.symbol)}"
     headers = {"Authorization": f"Bearer {token}"}
     params = ep["params"](args.symbol)
 
-    # 사전 1회 검증 호출 (토큰 유효성·엔드포인트 정상 확인, 실패 시 즉시 중단)
+    # 사전 1회 검증 호출 (토큰 유효성·엔드포인트 정상 확인, 실패 시 즉시 중단) — 램프·--limits 공통.
+    #  캐시 토큰은 만료 전이어도 서버가 폐기했을 수 있다(다른 곳에서 같은 앱키로 재발급·IP 변경).
+    #  종전에는 --limits 가 이 검증 앞에서 갈라져, 재발급 없이 첫 그룹에서 '인증 오류 — 중단'으로 끝났다.
     res = requests.get(url, headers=headers, params=params, timeout=5)
     if res.status_code == 401:
         # 캐시 토큰 만료 가능 → 강제 재발급 1회
@@ -250,6 +249,9 @@ def main():
     if res.status_code != 200:
         console.print(f"[red]사전 검증 실패 (HTTP {res.status_code}): {res.text[:200]}[/red]")
         return 1
+
+    if args.limits:
+        return check_limits(token, args.symbol, toss_api)
 
     console.print(f"[bold]토스 TPS 프로브[/bold] — 그룹 [cyan]{ep['group']}[/cyan] ({_path(ep, args.symbol)}), "
                   f"심볼 {args.symbol}, 단계 {args.rates} rps × {args.duration}s")

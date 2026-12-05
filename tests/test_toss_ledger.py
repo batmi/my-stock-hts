@@ -268,6 +268,43 @@ def test_한도_도구는_인증_오류에서_멈춘다(monkeypatch):
     assert len(calls) == 1
 
 
+def test_한도_도구는_서버가_폐기한_캐시_토큰을_한_번_재발급하고_잰다(monkeypatch):
+    """캐시 토큰이 만료 전인데 서버가 폐기했으면(다른 곳의 재발급·IP 변경) 401 이다. 램프 경로처럼
+    --limits 도 한 번 재발급해 이어 가야 한다 — 종전에는 첫 그룹에서 '인증 오류 — 중단'으로 끝났다."""
+    from tools import toss_tps_probe as probe
+
+    class _Res:
+        def __init__(self, status):
+            self.status_code = status
+            self.headers = {"X-RateLimit-Limit": "10"} if status == 200 else {}
+            self.text = "" if status == 200 else '{"error":{"code":"invalid-token"}}'
+
+        def json(self):
+            return {"result": {}}
+
+    issued = []
+
+    def fake_token(force_refresh=False, stale_token=None):
+        issued.append(force_refresh)
+        return "NEW" if force_refresh else "OLD"
+
+    used = []
+
+    def fake_get(url, headers, params=None, timeout=None):
+        used.append(headers["Authorization"])
+        return _Res(401 if headers["Authorization"] == "Bearer OLD" else 200)
+
+    monkeypatch.setattr(sys, "argv", ["toss_tps_probe.py", "--limits"])
+    monkeypatch.setattr(config.session, "initialize", lambda *a, **k: None)
+    monkeypatch.setattr(toss_api, "get_access_token", fake_token)
+    monkeypatch.setattr(toss_api, "resolve_account_seq", lambda *a, **k: 7)
+    monkeypatch.setattr(probe.requests, "get", fake_get)
+    monkeypatch.setattr(probe.time, "sleep", lambda s: None)
+    assert probe.main() == 0, "재발급한 토큰으로 모든 그룹을 재야 한다"
+    assert issued == [False, True], "캐시 토큰 → 401 → 재발급 1회"
+    assert used[0] == "Bearer OLD" and all(h == "Bearer NEW" for h in used[1:])
+
+
 def test_한도_도구는_새_응답이_코드가_기대는_모양인지_알려_준다():
     """실응답을 못 본 채 스펙으로 구현했다 — 파이에서 한 번 돌리면 키 누락이 바로 보여야 한다."""
     from tools import toss_tps_probe as probe
