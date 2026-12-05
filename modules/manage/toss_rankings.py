@@ -173,11 +173,15 @@ def _sector_index():
     """{sectorId: (depth, parent_name)} — 섹터 랭킹 응답에는 계층이 없어 목록으로 채운다. 실패 시 빈 dict."""
     from brokers import toss_api
     try:
-        rows = (toss_api.get_sectors() or {}).get('sectors') or []
+        res = toss_api.get_sectors()
     except toss_api.TossApiError as e:
         logger.debug(f"[토스 섹터] 목록 조회 실패(분류 표시 생략): {e}")
         return {}
-    by_id = {str(r.get('sectorId')): r for r in rows}
+    rows = res.get('sectors') if isinstance(res, dict) else None
+    if not isinstance(rows, list):
+        logger.debug(f"[토스 섹터] 목록 응답을 해석하지 못함(분류 표시 생략): {type(res).__name__}")
+        return {}
+    by_id = {str(r.get('sectorId')): r for r in rows if isinstance(r, dict)}
     out = {}
     for sid, r in by_id.items():
         parent = by_id.get(str(r.get('parentSectorId'))) if r.get('parentSectorId') else None
@@ -211,7 +215,7 @@ def _show_sector_stocks(sector_id, sector_name, watch, held, limit=20):
     table.add_column("", width=4)
     for i, s in enumerate(stocks[:limit]):
         code = str(s.get('symbol') or '')
-        table.add_row(str(i + 1), f"{s.get('name', code)}({code})", _won(s.get('marketCapitalization')),
+        table.add_row(str(i + 1), _label(code, {code: s.get('name')}), _won(s.get('marketCapitalization')),
                       _won(s.get('tradingAmount')), _mark(code, watch, held))
     config.console.print(table)
 

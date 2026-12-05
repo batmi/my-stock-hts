@@ -134,6 +134,31 @@ def test_섹터를_고르면_구성_종목을_시총순으로_보인다():
     assert "반도체 구성 종목" in text and "388.04조" in text and "1.04조" in text
 
 
+def test_구성_종목_이름이_null_이면_코드만_찍는다():
+    stocks = {"stocks": [{"symbol": "402340", "name": None, "tradingAmount": None,
+                          "marketCapitalization": "1000000000000", "currency": "KRW"}]}
+    with patch.object(toss_api, "get_sector_rankings", return_value=_sector_payload()), \
+         patch.object(toss_api, "get_sectors", return_value=_sectors()), \
+         patch.object(toss_api, "get_sector_stocks", return_value=stocks), \
+         patch("modules.manage.toss_rankings.Prompt.ask", side_effect=["1", "1"]):
+        ok, text = _render(TR.show_sector_rankings)
+    assert ok is True
+    assert "None" not in text, "이름이 null 이면 'None(코드)'가 아니라 코드만 찍는다"
+    assert "402340(402340)" not in text and "402340" in text
+
+
+def test_섹터_목록_응답이_어긋나도_분류만_빼고_표를_그린다():
+    """섹터 목록은 분류 열을 채우는 보조 정보다 — 형태가 어긋나면 분류만 비우고 순위 표는 그린다."""
+    for bad in (["unexpected"], {"sectors": {"10": "x"}}, None):
+        with patch.object(toss_api, "get_sector_rankings", return_value=_sector_payload()), \
+             patch.object(toss_api, "get_sectors", return_value=bad), \
+             patch("modules.manage.toss_rankings.Prompt.ask", side_effect=["1", ""]):
+            ok, text = _render(TR.show_sector_rankings)
+        assert ok is True, f"섹터 목록 {bad!r} 에서 화면이 멈췄다"
+        assert "반도체" in text and "+1.79%" in text
+        assert "IT 하드웨어" not in text
+
+
 def test_토스_모드가_아니면_메뉴_9번은_회색이다():
     from modules import theme_analysis
     seen = {}
