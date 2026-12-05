@@ -89,7 +89,7 @@ def load_json(path, default=None):
     return default
 
 
-def save_json(path, data, indent=4, ensure_ascii=False):
+def save_json(path, data, indent=4, ensure_ascii=False, mode=None):
     """JSON 파일을 원자적으로 저장한다(UTF-8). 상위 디렉터리는 자동 생성.
 
     같은 디렉터리의 임시 파일에 쓰고 fsync 한 뒤 os.replace 로 갈아 끼운다
@@ -110,13 +110,28 @@ def save_json(path, data, indent=4, ensure_ascii=False):
      하필 그 순간에 재발급이 막힌다.
      호출부마다 락을 걸어 막을 수도 있지만, 그런 불변식은 새 호출부가 하나 생기면
      조용히 무너진다. 원시 함수가 스스로 안전해야 한다.
+
+    mode: 파일 권한(예: 0o600). 주면 임시 파일을 그 권한으로 만들고 내용을 쓰기 전에 한 번 더
+     맞춘다 — 죽은 프로세스가 남긴 같은 이름의 임시 파일은 옛 권한을 그대로 갖고 있기 때문이다.
+     os.replace 는 임시 파일을 갈아 끼우므로 권한도 그대로 따라간다(토큰 캐시 · 2026-12-05).
+     주지 않으면 종전처럼 umask 를 따른다.
     """
     parent = os.path.dirname(path)
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         if parent:
             os.makedirs(parent, exist_ok=True)
-        with open(tmp, 'w', encoding='utf-8') as f:
+        if mode is None:
+            fh = open(tmp, 'w', encoding='utf-8')
+        else:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+            try:
+                os.chmod(tmp, mode)
+            except Exception:
+                os.close(fd)
+                raise
+            fh = os.fdopen(fd, 'w', encoding='utf-8')
+        with fh as f:
             json.dump(data, f, ensure_ascii=ensure_ascii, indent=indent)
             f.flush()
             os.fsync(f.fileno())

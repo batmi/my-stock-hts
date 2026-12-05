@@ -90,3 +90,27 @@ def test_roundtrip_preserves_korean_and_structure(state_dir):
     rows = [{"code": "005930", "name": "삼성전자", "qty": 10}]
     assert jsonio.save_json(path, rows) is True
     assert jsonio.load_json(path, default=[]) == rows
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX 권한 비트")
+def test_mode_를_주면_umask_와_남은_임시_파일에_상관없이_그_권한으로_저장한다(state_dir):
+    """토큰 캐시처럼 비밀이 든 파일은 소유자만 읽어야 한다 — 기본(umask 022)이면 644 로 남는다."""
+    path = str(state_dir / "secret.json")
+    old = os.umask(0o022)
+    try:
+        #  죽은 프로세스가 남긴 같은 이름의 임시 파일(644)이 있어도 권한이 따라오면 안 된다.
+        import threading
+        leftover = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(leftover, "w") as f:
+            f.write("{}")
+        os.chmod(leftover, 0o644)
+        assert jsonio.save_json(path, {"t": 1}, mode=0o600)
+        assert os.stat(path).st_mode & 0o777 == 0o600
+        assert jsonio.save_json(path, {"t": 2}, mode=0o600), "다시 저장해도 600 이 유지된다"
+        assert os.stat(path).st_mode & 0o777 == 0o600
+        assert jsonio.load_json(path) == {"t": 2}
+        plain = str(state_dir / "plain.json")
+        assert jsonio.save_json(plain, {})
+        assert os.stat(plain).st_mode & 0o777 == 0o644, "mode 를 안 주면 종전처럼 umask 를 따른다"
+    finally:
+        os.umask(old)

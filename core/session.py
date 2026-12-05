@@ -25,6 +25,25 @@ def _config():
     return config
 
 
+def _mask_account(acc):
+    """화면 표시용 계좌번호 — 숫자는 뒤 4자리만 남기고 가린다(구분자 '-'는 그대로).
+
+    로그는 config.mask_sensitive 가 같은 규약(뒤 4자리)으로 가리지만, 기동 화면의
+    console.print 는 로깅 계층을 지나지 않아 평문이었다. 기동 화면은 진단용으로 캡처해
+    공유하는 일이 잦다. 뒤 4자리는 어느 계좌로 떴는지 알아보는 데 남긴다.
+    """
+    s = str(acc or "")
+    total = sum(ch.isdigit() for ch in s)
+    out, seen = [], 0
+    for ch in s:
+        if ch.isdigit():
+            seen += 1
+            if seen <= total - 4:
+                ch = "*"
+        out.append(ch)
+    return "".join(out)
+
+
 class SessionManager:
     def __init__(self):
         # 확정된 운용 모드('1'~'3'). is_toss/is_paper 플래그만으로도 대부분
@@ -230,8 +249,8 @@ class SessionManager:
             key_status = "OK" if self.virt_app_key and self.virt_app_secret else "MISSING"
             _config().console.print("\n[dim cyan][가상투자 · 시세 소스 한국투자증권(실전)] 설정 로드 확인[/dim cyan]")
             _config().console.print(f"[dim]   - VIRT_APP_KEY 상태: {key_status}[/dim]")
-            acc_disp = (f"{self.virt_cano}-{self.virt_acnt_prdt_cd}" if self.virt_acnt_prdt_cd
-                        else self.virt_cano) if self.virt_cano else "미설정(VIRT_ACC_NUM)"
+            acc_disp = (f"{_mask_account(self.virt_cano)}-{self.virt_acnt_prdt_cd}" if self.virt_acnt_prdt_cd
+                        else _mask_account(self.virt_cano)) if self.virt_cano else "미설정(VIRT_ACC_NUM)"
             _config().console.print("[dim]   - 계좌: 가상(PAPER) — 실계좌 조회·주문 없음[/dim]")
             _config().console.print(f"[dim]   - 표시용 계좌번호: {acc_disp} (알림 꼬리말 식별용)[/dim]")
             return
@@ -293,7 +312,7 @@ class SessionManager:
             # 가상투자(mode 1)는 KIS 실전 시세를 쓰므로 이 분기에 들어오지 않는다(is_toss=False).
             _config().console.print("\n[dim magenta][토스증권] 설정 로드 확인[/dim magenta]")
             _config().console.print(f"[dim]   - TOSS_APP_KEY 상태: {key_status}[/dim]")
-            _config().console.print(f"[dim]   - 계좌번호(TOSS_ACC_NUM): {self.toss_acc_num or '(미지정 → 첫 계좌 사용)'}[/dim]")
+            _config().console.print(f"[dim]   - 계좌번호(TOSS_ACC_NUM): {_mask_account(self.toss_acc_num) or '(미지정 → 첫 계좌 사용)'}[/dim]")
             return
 
         # [추가] 계좌 정보 누락 시 사용자 입력 요청
@@ -308,9 +327,9 @@ class SessionManager:
         key_status = "OK" if self.app_key and self.app_secret else "MISSING"
         _config().console.print("\n[dim cyan][한투증권] 설정 로드 확인[/dim cyan]")
         _config().console.print(f"[dim]   - APP_KEY 상태: {key_status}[/dim]")
-        _config().console.print(f"[dim]   - 적용 계좌번호: {self.cano}-{self.acnt_prdt_cd}[/dim]")
+        _config().console.print(f"[dim]   - 적용 계좌번호: {_mask_account(self.cano)}-{self.acnt_prdt_cd}[/dim]")
         if self.auto_cano:
-            _config().console.print(f"[dim]   - 자동매매 계좌: {self.auto_cano}-{self.auto_acnt_prdt_cd}[/dim]")
+            _config().console.print(f"[dim]   - 자동매매 계좌: {_mask_account(self.auto_cano)}-{self.auto_acnt_prdt_cd}[/dim]")
 
     def _activate_paper_mode(self):
         """관찰 모드 활성화 — DB 분리 · 가상 계좌 개설 · 외부 연동 차단.
@@ -405,7 +424,8 @@ class SessionManager:
         return jsonio.load_json(_config().TOKEN_CACHE_FILE, default={}) or {}
 
     def _save_token_cache(self, cache_data):
-        if not jsonio.save_json(_config().TOKEN_CACHE_FILE, cache_data, indent=2):
+        #  토큰은 비밀이다 — 소유자만 읽게(600) 저장한다. 기본 umask(022)면 다른 계정도 읽는 644 가 된다.
+        if not jsonio.save_json(_config().TOKEN_CACHE_FILE, cache_data, indent=2, mode=0o600):
             #  [2026-09-05] 저장 실패를 조용히 넘기면 재기동 때 토큰이 없다. KIS 는
             #   앱키당 1분에 한 번만 발급하므로 그 재발급이 곧 기동 지연이 된다.
             logger.error("토큰 캐시 저장 실패 — 재기동 시 토큰을 다시 발급해야 합니다"
