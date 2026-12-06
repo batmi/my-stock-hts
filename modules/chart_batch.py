@@ -53,11 +53,12 @@ def skip_reason(code, period_type):
     return None
 
 
-def generate_batch_charts(targets, period_type="daily", months=6, on_progress=None):
+def generate_batch_charts(targets, period_type="daily", months=6, on_progress=None, dpi=None):
     """targets([{code, name, ovs}]) 를 순서대로 그린다. 종목별 결과 리스트를 돌려준다.
 
     결과 항목: {code, name, ovs, status(ok/skip/fail/cancel), path, reason}
     on_progress(i, target) 는 i번째 종목을 그리기 직전에 불린다(건너뜀 포함).
+    dpi 는 None 이면 CHART_DPI(메뉴 화질). 텔레그램 경로만 단건 /chart 와 같은 100 을 넘긴다.
     Ctrl+C 를 받으면 거기서 멈추고, 이미 그린 차트는 남긴 채 나머지를 'cancel' 로 돌려준다.
     """
     results = []
@@ -71,9 +72,10 @@ def generate_batch_charts(targets, period_type="daily", months=6, on_progress=No
             row.update(status=STATUS_SKIP, reason=reason)
             results.append(row)
             continue
+        extra = {"dpi": dpi} if dpi is not None else {}     # 메뉴 경로는 dpi 를 넘기지 않는다 → CHART_DPI
         try:
             path = chart.generate_visual_chart(code, name, ovs, open_file=False, quiet=True,
-                                               period_type=period_type, months=months)
+                                               period_type=period_type, months=months, **extra)
         except KeyboardInterrupt:
             logger.info(f"[chart_batch] 사용자 중단 — {i}/{len(targets)} 에서 멈춤")
             for rest in targets[i:]:
@@ -262,6 +264,20 @@ def write_group(slot, items):
     return groups
 
 
+def group_targets(groups, slot):
+    """그룹 slot 에서 이 모드가 그릴 수 있는 항목과, 빼야 하는 지수 이름 — (항목 리스트, 뺀 이름 리스트).
+
+    [2026-11-18] 이 모드에서 고를 수 없는 지수(토스 모드의 KIS 전용 지수)는 뺀다 — [5] 목록이 막는 것을
+    그룹이 비켜 가지 않게. 그룹 파일은 모드와 상관없이 하나라 다른 모드에서 저장했을 수 있다.
+    3-7 의 그룹 불러오기와 텔레그램 /chart batch 가 함께 쓴다.
+    """
+    from modules import market
+    blocked = set(market.blocked_kis_only_indices())
+    items = [i for i in groups[slot] if i["name"] not in blocked]
+    skipped = [i["name"] for i in groups[slot] if i["name"] in blocked]
+    return items, skipped
+
+
 def _keys(items):
     return [(i["code"], i["ovs"]) for i in items]
 
@@ -313,12 +329,7 @@ def _load_group(basket, groups):
     slot = _ask_slot(groups, "불러올 그룹", must_exist=True)
     if slot is None:
         return None
-    #  [2026-11-18] 이 모드에서 고를 수 없는 지수(토스 모드의 KIS 전용 지수)는 빼고 알린다 — [5] 목록이
-    #   막는 것을 그룹이 비켜 가지 않게. 그룹 파일은 모드와 상관없이 하나라 다른 모드에서 저장했을 수 있다.
-    from modules import market
-    blocked = set(market.blocked_kis_only_indices())
-    items = [i for i in groups[slot] if i["name"] not in blocked]
-    skipped = [i["name"] for i in groups[slot] if i["name"] in blocked]
+    items, skipped = group_targets(groups, slot)
     if skipped:
         config.console.print(f"[yellow]그룹 {slot} 의 {', '.join(skipped)} — 이 모드에서는 그릴 수 없는 지수라 "
                              f"빼고 불러옵니다.[/yellow]")

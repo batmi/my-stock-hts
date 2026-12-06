@@ -739,6 +739,7 @@ class TelegramCommander:
             "• /signal <종목/지수> : 기술적 분석 및 진단\n"
             "• /analyze <종목/지수> : AI 종목/지수 심층 진단\n"
             "• /chart [기간] <종목/지수> : 차트 전송 (d/h/m)\n"
+            "• /chart [기간] batch : 일괄 차트 그룹 A 전송\n"
             "• /briefing : 온디맨드 AI 시황 브리핑\n"
             "• /closing : AI 장 마감 종합 브리핑\n"
             "• /curate : 실시간 시장 주도주 AI 추천\n"
@@ -1038,7 +1039,11 @@ class TelegramCommander:
             self._send_reply("⚠️ 종목명이나 코드를 입력해주세요.\n예: /chart [d/h/m] 삼성전자")
             return None
 
-        self._send_chart(" ".join(keyword_args), period_type, period_label)
+        keyword = " ".join(keyword_args)
+        if keyword.lower() == "batch":
+            self._send_batch_charts(period_type, period_label)
+            return None
+        self._send_chart(keyword, period_type, period_label)
         return None
 
     def _cmd_stocks(self, args):
@@ -2304,6 +2309,52 @@ class TelegramCommander:
         except Exception as e:
             self._send_reply(f"⚠️ 차트 전송 중 오류 발생: {str(e)}")
             logger.error(f"[Telegram] 차트 전송 중 예외 발생: {e}")
+
+    def _send_batch_charts(self, period_type, period_label, slot="A"):
+        """/chart [d/h/m] batch — 메뉴 3-7 일괄 차트 그룹 A 를 한 장씩 그려 보내고, 끝에 결과를 요약한다.
+
+        그리기·건너뜀 규칙은 메뉴 3-7 과 같은 chart_batch 를 쓰고, 화질만 단건 /chart 와 같은 dpi=100 이다
+        (텔레그램 폴링 스레드 경로라 파이 메모리 봉우리를 낮춘다). 문구는 슬롯 글자 뒤에 조사를 붙이지 않는다.
+        """
+        from modules import chart_batch
+        groups = chart_batch.load_groups()
+        if groups is None:
+            self._send_reply("⚠️ 일괄 차트 그룹 파일을 읽지 못했습니다. (로그 확인)")
+            return
+        if slot not in groups:
+            self._send_reply(f"⚠️ 일괄 차트 그룹 {slot} — 저장된 종목이 없습니다.\n"
+                             f"메뉴 [3]-7 에서 종목을 담아 슬롯 {slot} 에 저장하세요.")
+            return
+        targets, blocked = chart_batch.group_targets(groups, slot)
+        over = len(targets) - config.BATCH_CHART_MAX
+        targets = targets[:config.BATCH_CHART_MAX]
+        notes = []
+        if blocked:
+            notes.append(f"이 모드에서 그릴 수 없는 지수 제외: {', '.join(blocked)}")
+        if over > 0:
+            notes.append(f"최대 {config.BATCH_CHART_MAX}개라 뒤의 {over}개 제외 (BATCH_CHART_MAX)")
+        if not targets:
+            self._send_reply("\n".join([f"⚠️ 일괄 차트 그룹 {slot} — 그릴 수 있는 종목이 없습니다."] + notes))
+            return
+
+        n = len(targets)
+        self._send_reply("\n".join([f"⏳ 일괄 차트 그룹 {slot} · {n}개 {period_label} 차트 생성 중..."] + notes))
+        logger.info(f"[Telegram] 일괄 차트 그룹 {slot} 시작: {n}개 · {period_type}")
+        sent, problems = 0, []
+        for i, t in enumerate(targets, 1):
+            label = f"{t['name']}({t['code']})"
+            row = chart_batch.generate_batch_charts([t], period_type, dpi=100)[0]
+            if row["status"] != chart_batch.STATUS_OK:
+                problems.append(f"• {label}: {row['reason'] or '실패'}")
+                continue
+            if api.send_telegram_photo(row["path"], f"📊 [그룹 {slot} {i}/{n}] {label} 분석 차트 ({period_label})"):
+                sent += 1
+            else:
+                problems.append(f"• {label}: 전송 실패")
+
+        logger.info(f"[Telegram] 일괄 차트 그룹 {slot} 끝: {sent}/{n}개 전송")
+        summary = f"✅ 일괄 차트 그룹 {slot} 완료 — {sent}/{n}개 전송 ({period_label})"
+        self._send_reply("\n".join([summary] + problems) if problems else summary)
 
     def _get_monitoring_list(self):
         """현재 감시 중인 종목 리스트 반환"""

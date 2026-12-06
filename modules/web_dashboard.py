@@ -76,6 +76,147 @@ class ChartRequestHandler(SimpleHTTPRequestHandler):
         self.send_response(204)
         self.end_headers()
 
+    def do_GET(self):
+        if not self._send_icon(head_only=False):
+            super().do_GET()
+
+    def do_HEAD(self):
+        if not self._send_icon(head_only=True):
+            super().do_HEAD()
+
+    def _send_icon(self, head_only):
+        """파비콘 경로면 응답하고 True. 아니면 False(일반 파일 서빙으로 넘긴다)."""
+        from urllib.parse import urlsplit
+        route = _ICON_ROUTES.get(urlsplit(self.path).path)
+        if route is None:
+            return False
+        ctype, make = route
+        body = make()
+        if body is None:
+            self.send_error(404)
+            return True
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "public, max-age=86400")
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(body)
+        return True
+
+
+# ==========================================================
+# [파비콘 · 2026-12-06] 대시보드 배경 위에 오르는 꺾은선과 그 아래 영역(가로 격자 세 줄, 끝점 강조)
+# ==========================================================
+#  종전에는 📈 이모지를 SVG 글자로 넣은 data: URI 하나였다. Safari 는 SVG 파비콘을 쓰지 않고
+#  /favicon.ico 를 찾는데 서버가 404 를 냈고, 이모지 글꼴이 없는 환경에서는 빈 칸이 됐다.
+#  모양은 아래 도형 목록 한 곳에서 정하고 SVG·PNG·ICO 를 모두 여기서 만든다. 파일로 chart/ 에 쓰지
+#  않는다 — 갤러리가 chart/*.png 를 차트로 올리기 때문이다. 래스터는 처음 요청 때 한 번 그려 메모리에 둔다.
+#  캔들·이평선·거래량을 담은 후보는 16px(탭 크기)에서 뭉개져 고르지 않았다(사용자 선택).
+_ICON_BG = "#0f172a"                 # 대시보드 --bg-color
+_ICON_ACCENT = "#38bdf8"             # 대시보드 --accent
+_ICON_AREA = "#1b4968"               # 강조색 30% 를 배경 위에 미리 섞은 색(SVG·PIL 이 같은 색을 내도록 불투명)
+_ICON_GRID = "#1e293b"
+_ICON_LINE = ((4, 23), (10, 17), (15, 20), (21, 11), (27.5, 6))
+#  32칸 격자의 도형 목록 — 배경은 그리는 쪽이 따로 깐다(iOS 홈 화면용은 둥글리지 않는다).
+_ICON_SHAPES = (
+    *(("line", ((4, y), (28, y)), 0.7, _ICON_GRID) for y in (9, 16, 23)),
+    ("poly", _ICON_LINE + ((27.5, 27), (4, 27)), _ICON_AREA),
+    ("line", _ICON_LINE, 2.2, _ICON_ACCENT),
+    ("dot", (27.5, 6), 2.4, _ICON_ACCENT),
+)
+
+
+def _pts(points):
+    return " ".join(f"{x},{y}" for x, y in points)
+
+
+def favicon_svg():
+    parts = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">',
+             f'<rect width="32" height="32" rx="7" fill="{_ICON_BG}"/>']
+    for kind, geo, *rest in _ICON_SHAPES:
+        if kind == "line":
+            width, color = rest
+            parts.append(f'<polyline points="{_pts(geo)}" fill="none" stroke="{color}" stroke-width="{width}" '
+                         f'stroke-linecap="round" stroke-linejoin="round"/>')
+        elif kind == "poly":
+            parts.append(f'<polygon points="{_pts(geo)}" fill="{rest[0]}"/>')
+        elif kind == "dot":
+            r, color = rest
+            parts.append(f'<circle cx="{geo[0]}" cy="{geo[1]}" r="{r}" fill="{color}"/>')
+    parts.append('</svg>')
+    return "".join(parts).encode("utf-8")
+
+
+def _icon_image(size, rounded):
+    """size px 래스터(PIL Image). 4배로 그려 줄여 가장자리를 부드럽게 한다. Pillow 가 없으면 None."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    k = size * 4 / 32
+    img = Image.new("RGBA", (size * 4, size * 4), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, size * 4 - 1, size * 4 - 1), radius=int(7 * k) if rounded else 0, fill=_ICON_BG)
+    for kind, geo, *rest in _ICON_SHAPES:
+        if kind == "line":
+            width, color = rest
+            pts = [(x * k, y * k) for x, y in geo]
+            d.line(pts, fill=color, width=max(1, round(width * k)), joint="curve")
+            for x, y in (pts[0], pts[-1]):          # 둥근 끝(SVG stroke-linecap="round")
+                r = width * k / 2
+                d.ellipse((x - r, y - r, x + r, y + r), fill=color)
+        elif kind == "poly":
+            d.polygon([(x * k, y * k) for x, y in geo], fill=rest[0])
+        elif kind == "dot":
+            r, color = rest
+            d.ellipse(((geo[0] - r) * k, (geo[1] - r) * k, (geo[0] + r) * k, (geo[1] + r) * k), fill=color)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+_icon_cache = {}
+_icon_cache_lock = threading.Lock()
+
+
+def _cached_icon(key, build):
+    with _icon_cache_lock:
+        if key not in _icon_cache:
+            try:
+                _icon_cache[key] = build()
+            except Exception as e:      # noqa: BLE001 - 아이콘 실패는 404 로 끝낸다(페이지는 산다)
+                logger.debug(f"[webchart] 파비콘 생성 실패({key}): {e}")
+                _icon_cache[key] = None
+        return _icon_cache[key]
+
+
+def _png_bytes(size, rounded):
+    import io
+    img = _icon_image(size, rounded)
+    if img is None:
+        return None
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _ico_bytes():
+    import io
+    img = _icon_image(64, rounded=True)
+    if img is None:
+        return None
+    buf = io.BytesIO()
+    img.save(buf, format="ICO", sizes=[(16, 16), (32, 32), (48, 48)])
+    return buf.getvalue()
+
+
+#  홈 화면 아이콘(iOS)은 기기가 모서리를 깎으므로 둥글리지 않고 꽉 채운다.
+_ICON_ROUTES = {
+    "/favicon.svg": ("image/svg+xml", lambda: _cached_icon("svg", favicon_svg)),
+    "/favicon.ico": ("image/x-icon", lambda: _cached_icon("ico", _ico_bytes)),
+    "/apple-touch-icon.png": ("image/png", lambda: _cached_icon("apple", lambda: _png_bytes(180, False))),
+    "/apple-touch-icon-precomposed.png": ("image/png", lambda: _cached_icon("apple", lambda: _png_bytes(180, False))),
+}
+
 
 def _delete_target_name(raw_path):
     """'/<name>.png' → 'name.png'. 규약 밖이면 None. URL 인코딩을 풀고 파일명 하나만 남긴다."""
@@ -438,7 +579,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chart Dashboard</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%93%88%3C/text%3E%3C/svg%3E">
+    <link rel="icon" href="/favicon.ico" sizes="32x32">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600&display=swap" rel="stylesheet">
