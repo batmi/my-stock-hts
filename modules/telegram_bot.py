@@ -739,7 +739,7 @@ class TelegramCommander:
             "• /signal <종목/지수> : 기술적 분석 및 진단\n"
             "• /analyze <종목/지수> : AI 종목/지수 심층 진단\n"
             "• /chart [기간] <종목/지수> : 차트 전송 (d/h/m)\n"
-            "• /chart [기간] batch [그룹] : 일괄 차트 (A~Z)\n"
+            "• /chart [기간] batch [그룹] : 웹차트 갱신 (A~Z)\n"
             "• /briefing : 온디맨드 AI 시황 브리핑\n"
             "• /closing : AI 장 마감 종합 브리핑\n"
             "• /curate : 실시간 시장 주도주 AI 추천\n"
@@ -2318,10 +2318,12 @@ class TelegramCommander:
             logger.error(f"[Telegram] 차트 전송 중 예외 발생: {e}")
 
     def _send_batch_charts(self, period_type, period_label, slot):
-        """/chart [d/h/m] batch [그룹] — 메뉴 3-7 일괄 차트 그룹(slot, A~Z)을 한 장씩 그려 보내고, 끝에 결과를 요약한다.
+        """/chart [d/h/m] batch [그룹] — 메뉴 3-7 일괄 차트 그룹(slot, A~Z)을 그려 웹차트만 갱신하고, 결과를 글로 알린다.
 
-        그리기·건너뜀 규칙은 메뉴 3-7 과 같은 chart_batch 를 쓰고, 화질만 단건 /chart 와 같은 dpi=100 이다
-        (텔레그램 폴링 스레드 경로라 파이 메모리 봉우리를 낮춘다). 문구는 슬롯 글자 뒤에 조사를 붙이지 않는다.
+        [2026-12-06] 사진은 보내지 않는다 — 그룹 전체를 텔레그램에 쌓지 않고 웹차트에서 본다. 차트 파일과
+        갤러리 index.html 은 그리는 함수(chart.generate_visual_chart)가 갱신한다.
+        그리기·건너뜀 규칙과 화질(CHART_DPI)은 메뉴 3-7 과 같다 — 웹차트에서 크게 보는 그림이라 사진을 보내는
+        단건 /chart(dpi=100)처럼 낮추지 않는다. 문구는 슬롯 글자 뒤에 조사를 붙이지 않는다.
         """
         from modules import chart_batch
         groups = chart_batch.load_groups()
@@ -2347,21 +2349,21 @@ class TelegramCommander:
         n = len(targets)
         self._send_reply("\n".join([f"⏳ 일괄 차트 그룹 {slot} · {n}개 {period_label} 차트 생성 중..."] + notes))
         logger.info(f"[Telegram] 일괄 차트 그룹 {slot} 시작: {n}개 · {period_type}")
-        sent, problems = 0, []
-        for i, t in enumerate(targets, 1):
-            label = f"{t['name']}({t['code']})"
-            row = chart_batch.generate_batch_charts([t], period_type, dpi=100)[0]
-            if row["status"] != chart_batch.STATUS_OK:
-                problems.append(f"• {label}: {row['reason'] or '실패'}")
-                continue
-            if api.send_telegram_photo(row["path"], f"📊 [그룹 {slot} {i}/{n}] {label} 분석 차트 ({period_label})"):
-                sent += 1
-            else:
-                problems.append(f"• {label}: 전송 실패")
+        rows = chart_batch.generate_batch_charts(targets, period_type)
+        made = sum(1 for r in rows if r["status"] == chart_batch.STATUS_OK)
+        problems = [f"• {r['name']}({r['code']}): {r['reason'] or '실패'}"
+                    for r in rows if r["status"] != chart_batch.STATUS_OK]
 
-        logger.info(f"[Telegram] 일괄 차트 그룹 {slot} 끝: {sent}/{n}개 전송")
-        summary = f"✅ 일괄 차트 그룹 {slot} 완료 — {sent}/{n}개 전송 ({period_label})"
-        self._send_reply("\n".join([summary] + problems) if problems else summary)
+        logger.info(f"[Telegram] 일괄 차트 그룹 {slot} 끝: {made}/{n}개 생성")
+        lines = [f"✅ 일괄 차트 그룹 {slot} 완료 — {made}/{n}개 생성 ({period_label})"]
+        if made:
+            #  메뉴 3-7 결과표와 같은 판정 — 서버가 꺼져 있으면 '갱신'이라고 말하지 않는다
+            from modules import web_dashboard
+            if getattr(config, "WEBCHART_ACTIVE", False) and web_dashboard.is_web_server_running():
+                lines.append("🌐 웹차트가 갱신되었습니다. 웹차트에서 확인하세요.")
+            else:
+                lines.append("⚠️ 웹차트 서버가 꺼져 있어 차트 파일만 저장했습니다. (--webchart 로 실행)")
+        self._send_reply("\n".join(lines + problems))
 
     def _get_monitoring_list(self):
         """현재 감시 중인 종목 리스트 반환"""

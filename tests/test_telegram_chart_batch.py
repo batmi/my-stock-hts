@@ -1,11 +1,12 @@
-"""텔레그램 /chart batch — 메뉴 3-7 일괄 차트 그룹 A 를 한 장씩 그려 보낸다.
+"""텔레그램 /chart [기간] batch [그룹] — 메뉴 3-7 일괄 차트 그룹을 그려 웹차트만 갱신하고 글로 알린다.
 
 계약:
- ① `/chart batch`(대소문자 무관)는 종목 검색으로 가지 않고 그룹 A 를 그린다. 기간 접두어(d/h/m)와
+ ① `/chart batch`(대소문자 무관)는 종목 검색으로 가지 않고 그룹(A~Z, 생략 시 A)을 그린다. 기간 접두어(d/h/m)와
     단축 명령 `/chart_batch` 도 그대로 먹는다.
- ② 화질은 단건 /chart 와 같은 dpi=100 이다(텔레그램 폴링 스레드 경로 — 메뉴 3-7 은 CHART_DPI 그대로).
+ ⓪ 사진은 보내지 않는다(2026-12-06) — 단건 /chart 만 사진을 보낸다. 웹차트 서버가 떠 있을 때만 '갱신'이라고 말한다.
+ ② 화질은 메뉴 3-7 과 같은 CHART_DPI 다 — dpi 를 넘기지 않는다(사진을 보내는 단건 /chart 만 dpi=100).
  ③ 건너뜀 규칙·제외 지수는 메뉴 3-7 과 같다(chart_batch.skip_reason · group_targets).
- ④ 한 종목의 실패가 나머지를 막지 않고, 끝에 '보낸 수/전체'와 실패 사유를 요약한다.
+ ④ 한 종목의 실패가 나머지를 막지 않고, 끝에 '그린 수/전체'와 실패 사유를 요약한다.
  ⑤ 그룹이 없거나 파일을 못 읽으면 그렇다고 말하고 아무것도 그리지 않는다.
 """
 from unittest.mock import patch
@@ -26,17 +27,24 @@ def cmd():
     return TelegramCommander()
 
 
-def _run(cmd, args, groups, gen=None, photo=True, blocked=()):
-    """명령을 실행하고 (보낸 문구들, 차트 함수 mock, 사진 전송 mock)."""
+WEB_OK = "🌐 웹차트가 갱신되었습니다. 웹차트에서 확인하세요."
+WEB_OFF = "⚠️ 웹차트 서버가 꺼져 있어 차트 파일만 저장했습니다. (--webchart 로 실행)"
+
+
+def _run(cmd, args, groups, gen=None, blocked=(), web=True):
+    """명령을 실행하고 (보낸 문구들, 차트 함수 mock, 사진 전송 mock). web=웹차트 서버가 떠 있는가."""
     replies = []
     with patch.object(cmd, "_send_reply", side_effect=lambda m, **k: replies.append(m)), \
+         patch.object(config, "WEBCHART_ACTIVE", web), \
+         patch("modules.web_dashboard.is_web_server_running", return_value=web), \
          patch.object(chart_batch, "load_groups", return_value=groups), \
          patch("modules.market.blocked_kis_only_indices", return_value=blocked), \
          patch("modules.chart.generate_visual_chart", side_effect=gen) as g, \
-         patch.object(api, "send_telegram_photo", return_value=photo) as p, \
+         patch.object(api, "send_telegram_photo", return_value=True) as p, \
          patch.object(cmd, "_send_chart") as single:
         cmd._cmd_chart(args)
     assert not single.called, "batch 는 종목 검색(_send_chart)으로 가지 않는다"
+    assert not p.called, "batch 는 사진을 보내지 않는다 — 웹차트에서 본다"
     return replies, g, p
 
 
@@ -48,17 +56,22 @@ def _png(tmp_path):
     return gen
 
 
-def test_batch_는_그룹_A_를_dpi_100_으로_그려_한_장씩_보낸다(cmd, tmp_path):
-    replies, g, p = _run(cmd, ["batch"], {"A": A, "B": A[:1]}, gen=_png(tmp_path))
+def test_batch_는_그룹_A_를_설정_화질로_그려_웹차트만_갱신하고_알린다(cmd, tmp_path):
+    replies, g, _ = _run(cmd, ["batch"], {"A": A, "B": A[:1]}, gen=_png(tmp_path))
     assert g.call_count == 2
     for c in g.call_args_list:
-        assert c.kwargs["dpi"] == 100 and c.kwargs["period_type"] == "daily"
+        assert "dpi" not in c.kwargs, "화질 다이얼을 건드리지 않는다 → CHART_DPI"
+        assert c.kwargs["period_type"] == "daily"
         assert c.kwargs["open_file"] is False
-    captions = [c.args[1] for c in p.call_args_list]
-    assert captions == ["📊 [그룹 A 1/2] 삼성전자(005930) 분석 차트 (일봉)",
-                        "📊 [그룹 A 2/2] 애플(AAPL) 분석 차트 (일봉)"]
     assert "일괄 차트 그룹 A · 2개 일봉 차트 생성 중" in replies[0]
-    assert replies[-1] == "✅ 일괄 차트 그룹 A 완료 — 2/2개 전송 (일봉)"
+    assert replies[-1] == f"✅ 일괄 차트 그룹 A 완료 — 2/2개 생성 (일봉)\n{WEB_OK}"
+    assert len(replies) == 2, "시작·끝 두 번만 말한다"
+
+
+def test_웹차트_서버가_꺼져_있으면_갱신이라고_하지_않는다(cmd, tmp_path):
+    replies, g, _ = _run(cmd, ["batch"], {"A": A[:1]}, gen=_png(tmp_path), web=False)
+    assert g.call_count == 1
+    assert replies[-1] == f"✅ 일괄 차트 그룹 A 완료 — 1/1개 생성 (일봉)\n{WEB_OFF}"
 
 
 @pytest.mark.parametrize("args,period", [(["h", "BATCH"], "hourly"), (["m", "Batch"], "intraday")])
@@ -89,11 +102,10 @@ def test_단축_명령_chart_batch_도_같은_길로_간다(cmd, monkeypatch, te
 @pytest.mark.parametrize("slot_arg", ["b", "B"])
 def test_입력한_그룹을_그린다_대소문자_무관(cmd, tmp_path, slot_arg):
     groups = {"A": A, "B": [{"code": "000660", "name": "SK하이닉스", "ovs": False}]}
-    replies, g, p = _run(cmd, ["batch", slot_arg], groups, gen=_png(tmp_path))
+    replies, g, _ = _run(cmd, ["batch", slot_arg], groups, gen=_png(tmp_path))
     assert [c.args[0] for c in g.call_args_list] == ["000660"], "그룹 A 가 아니라 B 를 그린다"
-    assert [c.args[1] for c in p.call_args_list] == ["📊 [그룹 B 1/1] SK하이닉스(000660) 분석 차트 (일봉)"]
     assert "일괄 차트 그룹 B · 1개 일봉" in replies[0]
-    assert replies[-1] == "✅ 일괄 차트 그룹 B 완료 — 1/1개 전송 (일봉)"
+    assert replies[-1] == f"✅ 일괄 차트 그룹 B 완료 — 1/1개 생성 (일봉)\n{WEB_OK}"
 
 
 @pytest.mark.parametrize("args", [["batch", "AB"], ["batch", "1"], ["batch", "가"], ["batch", "a", "b"],
@@ -120,24 +132,23 @@ def test_건너뜀과_실패는_나머지를_막지_않고_요약에_적는다(c
         if code == "AAPL":
             return None                     # 데이터 없음
         return good(code, name, ovs)
-    replies, g, p = _run(cmd, ["batch"], {"A": targets}, gen=gen)
-    assert g.call_count == 3 and p.call_count == 1
-    summary = replies[-1]
-    assert summary.startswith("✅ 일괄 차트 그룹 A 완료 — 1/3개 전송 (일봉)")
-    assert "• 삼성전자(005930): 오류: boom" in summary
-    assert "• 애플(AAPL): 데이터 없음" in summary
+    replies, g, _ = _run(cmd, ["batch"], {"A": targets}, gen=gen)
+    assert g.call_count == 3
+    assert replies[-1] == ("✅ 일괄 차트 그룹 A 완료 — 1/3개 생성 (일봉)\n" + WEB_OK + "\n"
+                           "• 삼성전자(005930): 오류: boom\n• 애플(AAPL): 데이터 없음")
 
 
-def test_사진_전송_실패도_요약에_적는다(cmd, tmp_path):
-    replies, _, _ = _run(cmd, ["batch"], {"A": A[:1]}, gen=_png(tmp_path), photo=False)
-    assert "0/1개 전송" in replies[-1] and "• 삼성전자(005930): 전송 실패" in replies[-1]
+def test_하나도_못_그리면_웹차트_안내를_하지_않는다(cmd):
+    replies, _, _ = _run(cmd, ["batch"], {"A": A[:1]}, gen=lambda *a, **k: None)
+    assert replies[-1] == "✅ 일괄 차트 그룹 A 완료 — 0/1개 생성 (일봉)\n• 삼성전자(005930): 데이터 없음"
 
 
 def test_토스_시봉은_그리지_않고_건너뛴_사유를_말한다(cmd, monkeypatch):
     monkeypatch.setattr(config.session, "is_toss", True, raising=False)
     replies, g, p = _run(cmd, ["h", "batch"], {"A": A[:1]})
     assert not g.called and not p.called
-    assert "0/1개 전송 (시봉)" in replies[-1] and "토스는 시봉 미제공" in replies[-1]
+    assert "0/1개 생성 (시봉)" in replies[-1] and "토스는 시봉 미제공" in replies[-1]
+    assert "웹차트" not in replies[-1]
 
 
 def test_이_모드에서_못_그리는_지수는_빼고_알린다(cmd, tmp_path):
@@ -145,7 +156,7 @@ def test_이_모드에서_못_그리는_지수는_빼고_알린다(cmd, tmp_path
     replies, g, _ = _run(cmd, ["batch"], {"A": targets}, gen=_png(tmp_path), blocked=("코스피200선물",))
     assert g.call_count == 1
     assert "이 모드에서 그릴 수 없는 지수 제외: 코스피200선물" in replies[0]
-    assert "1/1개 전송" in replies[-1]
+    assert "1/1개 생성" in replies[-1]
 
 
 def test_상한을_넘는_뒤쪽은_빼고_알린다(cmd, tmp_path, monkeypatch):

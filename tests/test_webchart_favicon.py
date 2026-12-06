@@ -52,7 +52,8 @@ def test_페이지는_세_아이콘을_가리키고_이모지_data_URI_는_없�
     head = wd.HTML_TEMPLATE.split("</head>")[0]
     assert '<link rel="icon" href="/favicon.ico" sizes="32x32">' in head
     assert '<link rel="icon" href="/favicon.svg" type="image/svg+xml">' in head
-    assert '<link rel="apple-touch-icon" href="/apple-touch-icon.png">' in head
+    # iOS 홈 화면 아이콘은 버전 쿼리를 붙인다 — 배포 전 404 를 기억한 기기도 새 주소로 다시 받는다
+    assert '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">' in head
     assert "data:image/svg+xml" not in head
 
 

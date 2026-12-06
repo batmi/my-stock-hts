@@ -581,7 +581,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <title>Chart Dashboard</title>
     <link rel="icon" href="/favicon.ico" sizes="32x32">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <!-- ?v= 는 캐시 무효화용(2026-12-06). 아이콘 배포 전에 받은 404 를 Cloudflare 가 4시간짜리로
+         내려 주어, 아이폰이 그 404 를 기억하고 홈 화면에 제목 첫 글자만 그렸다. 그림을 바꾸면 v 를 올린다. -->
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600&display=swap" rel="stylesheet">

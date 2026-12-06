@@ -53,12 +53,11 @@ def skip_reason(code, period_type):
     return None
 
 
-def generate_batch_charts(targets, period_type="daily", months=6, on_progress=None, dpi=None):
+def generate_batch_charts(targets, period_type="daily", months=6, on_progress=None):
     """targets([{code, name, ovs}]) 를 순서대로 그린다. 종목별 결과 리스트를 돌려준다.
 
     결과 항목: {code, name, ovs, status(ok/skip/fail/cancel), path, reason}
     on_progress(i, target) 는 i번째 종목을 그리기 직전에 불린다(건너뜀 포함).
-    dpi 는 None 이면 CHART_DPI(메뉴 화질). 텔레그램 경로만 단건 /chart 와 같은 100 을 넘긴다.
     Ctrl+C 를 받으면 거기서 멈추고, 이미 그린 차트는 남긴 채 나머지를 'cancel' 로 돌려준다.
     """
     results = []
@@ -72,10 +71,9 @@ def generate_batch_charts(targets, period_type="daily", months=6, on_progress=No
             row.update(status=STATUS_SKIP, reason=reason)
             results.append(row)
             continue
-        extra = {"dpi": dpi} if dpi is not None else {}     # 메뉴 경로는 dpi 를 넘기지 않는다 → CHART_DPI
         try:
             path = chart.generate_visual_chart(code, name, ovs, open_file=False, quiet=True,
-                                               period_type=period_type, months=months, **extra)
+                                               period_type=period_type, months=months)
         except KeyboardInterrupt:
             logger.info(f"[chart_batch] 사용자 중단 — {i}/{len(targets)} 에서 멈춤")
             for rest in targets[i:]:
