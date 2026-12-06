@@ -739,7 +739,7 @@ class TelegramCommander:
             "• /signal <종목/지수> : 기술적 분석 및 진단\n"
             "• /analyze <종목/지수> : AI 종목/지수 심층 진단\n"
             "• /chart [기간] <종목/지수> : 차트 전송 (d/h/m)\n"
-            "• /chart [기간] batch [그룹] : 웹차트 갱신 (A~Z)\n"
+            "• /chart [기간] batch [그룹] : 웹차트 갱신\n"
             "• /briefing : 온디맨드 AI 시황 브리핑\n"
             "• /closing : AI 장 마감 종합 브리핑\n"
             "• /curate : 실시간 시장 주도주 AI 추천\n"
