@@ -739,7 +739,7 @@ class TelegramCommander:
             "• /signal <종목/지수> : 기술적 분석 및 진단\n"
             "• /analyze <종목/지수> : AI 종목/지수 심층 진단\n"
             "• /chart [기간] <종목/지수> : 차트 전송 (d/h/m)\n"
-            "• /chart [기간] batch : 일괄 차트 그룹 A 전송\n"
+            "• /chart [기간] batch [그룹] : 일괄 차트 (A~Z)\n"
             "• /briefing : 온디맨드 AI 시황 브리핑\n"
             "• /closing : AI 장 마감 종합 브리핑\n"
             "• /curate : 실시간 시장 주도주 AI 추천\n"
@@ -1040,8 +1040,15 @@ class TelegramCommander:
             return None
 
         keyword = " ".join(keyword_args)
-        if keyword.lower() == "batch":
-            self._send_batch_charts(period_type, period_label)
+        if keyword_args[0].lower() == "batch":
+            #  /chart [기간] batch [그룹] — 그룹은 A~Z 한 글자(대소문자 무관), 생략하면 A.
+            from modules import chart_batch
+            rest = keyword_args[1:]
+            slot = rest[0].upper() if len(rest) == 1 else ("A" if not rest else None)
+            if slot is None or slot not in chart_batch.GROUP_SLOTS:
+                self._send_reply("⚠️ 그룹은 A~Z 중 한 글자입니다.\n예: /chart batch B · /chart h batch c")
+                return None
+            self._send_batch_charts(period_type, period_label, slot)
             return None
         self._send_chart(keyword, period_type, period_label)
         return None
@@ -2310,8 +2317,8 @@ class TelegramCommander:
             self._send_reply(f"⚠️ 차트 전송 중 오류 발생: {str(e)}")
             logger.error(f"[Telegram] 차트 전송 중 예외 발생: {e}")
 
-    def _send_batch_charts(self, period_type, period_label, slot="A"):
-        """/chart [d/h/m] batch — 메뉴 3-7 일괄 차트 그룹 A 를 한 장씩 그려 보내고, 끝에 결과를 요약한다.
+    def _send_batch_charts(self, period_type, period_label, slot):
+        """/chart [d/h/m] batch [그룹] — 메뉴 3-7 일괄 차트 그룹(slot, A~Z)을 한 장씩 그려 보내고, 끝에 결과를 요약한다.
 
         그리기·건너뜀 규칙은 메뉴 3-7 과 같은 chart_batch 를 쓰고, 화질만 단건 /chart 와 같은 dpi=100 이다
         (텔레그램 폴링 스레드 경로라 파이 메모리 봉우리를 낮춘다). 문구는 슬롯 글자 뒤에 조사를 붙이지 않는다.

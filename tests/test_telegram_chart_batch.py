@@ -69,9 +69,13 @@ def test_기간_접두어와_대소문자를_받는다(cmd, tmp_path, args, peri
     assert g.call_args.kwargs["period_type"] == period
 
 
-@pytest.mark.parametrize("text,period", [("/chart_batch", ("daily", "일봉")),
-                                         ("/chart_h_batch", ("hourly", "시봉")),
-                                         ("/chart batch", ("daily", "일봉"))])
+@pytest.mark.parametrize("text,period", [("/chart_batch", ("daily", "일봉", "A")),
+                                         ("/chart_h_batch", ("hourly", "시봉", "A")),
+                                         ("/chart batch", ("daily", "일봉", "A")),
+                                         ("/chart batch b", ("daily", "일봉", "B")),
+                                         ("/chart h batch Z", ("hourly", "시봉", "Z")),
+                                         ("/chart_batch c", ("daily", "일봉", "C")),
+                                         ("/chart_m_batch d", ("intraday", "분봉", "D"))])
 def test_단축_명령_chart_batch_도_같은_길로_간다(cmd, monkeypatch, text, period):
     monkeypatch.setattr(config, "TELEGRAM_CHAT_ID", "12345")
     with patch.object(cmd, "_send_batch_charts") as b, patch.object(cmd, "_send_chart") as single, \
@@ -80,6 +84,30 @@ def test_단축_명령_chart_batch_도_같은_길로_간다(cmd, monkeypatch, te
         cmd._handle_message({"chat": {"id": 12345}, "text": text})
     b.assert_called_once_with(*period)
     assert not single.called
+
+
+@pytest.mark.parametrize("slot_arg", ["b", "B"])
+def test_입력한_그룹을_그린다_대소문자_무관(cmd, tmp_path, slot_arg):
+    groups = {"A": A, "B": [{"code": "000660", "name": "SK하이닉스", "ovs": False}]}
+    replies, g, p = _run(cmd, ["batch", slot_arg], groups, gen=_png(tmp_path))
+    assert [c.args[0] for c in g.call_args_list] == ["000660"], "그룹 A 가 아니라 B 를 그린다"
+    assert [c.args[1] for c in p.call_args_list] == ["📊 [그룹 B 1/1] SK하이닉스(000660) 분석 차트 (일봉)"]
+    assert "일괄 차트 그룹 B · 1개 일봉" in replies[0]
+    assert replies[-1] == "✅ 일괄 차트 그룹 B 완료 — 1/1개 전송 (일봉)"
+
+
+@pytest.mark.parametrize("args", [["batch", "AB"], ["batch", "1"], ["batch", "가"], ["batch", "a", "b"],
+                                  ["d", "batch", "-"]])
+def test_그룹이_A_Z_한_글자가_아니면_그리지_않고_형식을_알린다(cmd, args):
+    replies, g, p = _run(cmd, args, {"A": A})
+    assert not g.called and not p.called
+    assert replies == ["⚠️ 그룹은 A~Z 중 한 글자입니다.\n예: /chart batch B · /chart h batch c"]
+
+
+def test_비어_있는_그룹은_그_그룹_이름으로_알린다(cmd):
+    replies, g, _ = _run(cmd, ["batch", "q"], {"A": A})
+    assert not g.called
+    assert "일괄 차트 그룹 Q — 저장된 종목이 없습니다" in replies[0] and "슬롯 Q" in replies[0]
 
 
 def test_건너뜀과_실패는_나머지를_막지_않고_요약에_적는다(cmd, tmp_path):
