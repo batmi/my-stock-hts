@@ -2357,12 +2357,13 @@ class TelegramCommander:
         logger.info(f"[Telegram] 일괄 차트 그룹 {slot} 끝: {made}/{n}개 생성")
         lines = [f"✅ 일괄 차트 그룹 {slot} 완료 — {made}/{n}개 생성 ({period_label})"]
         if made:
-            #  메뉴 3-7 결과표와 같은 판정 — 서버가 꺼져 있으면 '갱신'이라고 말하지 않는다
+            #  메뉴 3-7 결과표와 같은 판정 — 서버가 꺼져 있으면 '갱신'이라고 말하지 않는다.
+            #  [2026-12-06] 아이폰 화면에서 접히지 않게 각 줄을 위 완료 줄(가장 짧은 '1/1개')보다 좁게 둔다.
             from modules import web_dashboard
             if getattr(config, "WEBCHART_ACTIVE", False) and web_dashboard.is_web_server_running():
-                lines.append("🌐 웹차트가 갱신되었습니다. 웹차트에서 확인하세요.")
+                lines.append("🌐 웹차트 갱신 — 웹차트에서 확인하세요")
             else:
-                lines.append("⚠️ 웹차트 서버가 꺼져 있어 차트 파일만 저장했습니다. (--webchart 로 실행)")
+                lines += ["⚠️ 웹차트 서버 꺼짐 — 차트 파일만 저장", "(--webchart 로 실행하세요)"]
         self._send_reply("\n".join(lines + problems))
 
     def _get_monitoring_list(self):

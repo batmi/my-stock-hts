@@ -27,8 +27,8 @@ def cmd():
     return TelegramCommander()
 
 
-WEB_OK = "🌐 웹차트가 갱신되었습니다. 웹차트에서 확인하세요."
-WEB_OFF = "⚠️ 웹차트 서버가 꺼져 있어 차트 파일만 저장했습니다. (--webchart 로 실행)"
+WEB_OK = "🌐 웹차트 갱신 — 웹차트에서 확인하세요"
+WEB_OFF = "⚠️ 웹차트 서버 꺼짐 — 차트 파일만 저장\n(--webchart 로 실행하세요)"
 
 
 def _run(cmd, args, groups, gen=None, blocked=(), web=True):
