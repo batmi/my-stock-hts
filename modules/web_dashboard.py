@@ -791,6 +791,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }
         #confirm button.danger { background: #ef4444; border-color: #ef4444; color: #fff; }
         #confirm button:hover { filter: brightness(1.15); }
+        /* 당겨서 새로고침 안내 — 평소에는 화면 위로 숨어 있다가 끄는 만큼 내려온다(installPullToRefresh). */
+        #ptr {
+            position: fixed; top: 0; left: 50%; transform: translate(-50%, -48px); z-index: 900;
+            padding: 0.4rem 0.9rem; border-radius: 999px; background: #1e293b; border: 1px solid var(--border);
+            color: var(--text-muted); font-size: 0.85rem; pointer-events: none; opacity: 0; transition: opacity 0.15s;
+        }
+        #ptr.shown { opacity: 1; }
+        #ptr.ready { color: var(--accent); border-color: var(--accent); }
 
         @keyframes fadeInDown {
             from { opacity: 0; transform: translateY(-20px); }
@@ -803,6 +811,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </style>
 </head>
 <body>
+    <div id="ptr" aria-hidden="true"></div>
     <header>
         <h1>Chart Dashboard</h1>
     </header>
@@ -977,6 +986,56 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 suppressClick = true;              // 드롭 직후의 click 이 라이트박스를 열지 않게
                 setTimeout(() => { suppressClick = false; }, 0);
             });
+        })();
+        // [2026-12-06] 당겨서 새로고침 — 아이폰 홈 화면에서 연 웹 앱(standalone)에는 Safari 의 새로고침 손짓이
+        //  없다. 맨 위에서 한 손가락으로 PTR_PX 넘게 아래로 끌었다 놓으면 다시 읽는다. 브라우저 탭에서는 Safari
+        //  자체 손짓과 겹치지 않게 켜지 않는다. 확대 창·확인 창이 떠 있거나 카드를 끄는 중이면 무시한다.
+        //  리스너는 passive 라 스크롤·고무줄 효과는 건드리지 않는다.
+        //  [순서 유지] 다시 읽어도 끌어 놓은 순서는 localStorage(ORDER_KEY)에서 applySavedOrder 가 되살린다.
+        //  맨 위 카드를 길게 눌러 아래로 끄는 손짓이 새로고침으로 읽히면 놓기(drop → saveOrder) 전에 페이지가
+        //  바뀌어 옮기던 순서가 날아가므로, dragstart 가 나면 그 손짓을 버리고 끄는 동안·놓을 때도 다시 본다.
+        (function installPullToRefresh() {
+            const standalone = window.navigator.standalone === true ||
+                (!!window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+            if (!standalone) return;
+            const PTR_PX = 70;
+            const ptr = document.getElementById('ptr');
+            let startX = 0, startY = null, dist = 0;
+            const blocked = () => document.querySelector('#lightbox.active, #confirm.active, .card.dragging');
+            function reset() {
+                startY = null; dist = 0;
+                ptr.classList.remove('shown', 'ready');
+                ptr.style.transform = '';
+            }
+            function show(d) {
+                dist = d;
+                ptr.style.transform = `translate(-50%, ${-48 + Math.min(d, PTR_PX * 1.5) * 0.8}px)`;
+                ptr.textContent = d >= PTR_PX ? '↻ 놓으면 새로고침' : '↓ 당겨서 새로고침';
+                ptr.classList.toggle('shown', d > 10);
+                ptr.classList.toggle('ready', d >= PTR_PX);
+            }
+            document.addEventListener('touchstart', (e) => {
+                if (e.touches.length !== 1 || window.scrollY > 0 || blocked()) { reset(); return; }
+                startX = e.touches[0].clientX;
+                startY = e.touches[0].clientY;
+            }, { passive: true });
+            document.addEventListener('touchmove', (e) => {
+                if (startY === null) return;
+                if (e.touches.length !== 1 || window.scrollY > 0 || blocked()) { reset(); return; }   // 두 손가락·내려 읽기·카드 끌기
+                const dy = e.touches[0].clientY - startY;
+                const dx = Math.abs(e.touches[0].clientX - startX);
+                show(dy > dx ? dy : 0);                                                // 옆으로 미는 손짓은 무시
+            }, { passive: true });
+            document.addEventListener('touchend', () => {
+                if (startY !== null && dist >= PTR_PX && !blocked()) {
+                    ptr.textContent = '새로고침 중…';
+                    location.reload();
+                    return;
+                }
+                reset();
+            });
+            document.addEventListener('touchcancel', reset);
+            document.addEventListener('dragstart', reset);          // 길게 눌러 카드 끌기가 시작됐다
         })();
         applySavedOrder();
     </script>
