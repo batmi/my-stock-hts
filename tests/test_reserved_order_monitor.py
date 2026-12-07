@@ -140,9 +140,10 @@ def test_execute_order_success(mock_tg, mock_update, mock_place, monitor):
 # 원장은 사후에 손익·체결을 대조하는 유일한 근거라 '주문한 적 없는 수량'이 남으면 안 된다.
 # ---------------------------------------------------------------------------
 
-def _execute(monitor, order, sellable=None, price=0.0):
+def _execute(monitor, order, sellable=None, price=0.0, excd='NAS'):
     """_execute_order 를 한 번 태우고 (insert_trade Mock, place_order Mock)을 돌려준다."""
     with patch('modules.reserved_order_monitor.db_manager.db.update_reserved_order_status'), \
+         patch('modules.reserved_order_monitor.api.find_best_exchange_code', return_value=excd), \
          patch('modules.reserved_order_monitor.db_manager.db.cancel_other_reserved_orders',
                return_value=[]), \
          patch('modules.reserved_order_monitor.db_manager.db.insert_trade') as insert, \
@@ -239,3 +240,68 @@ def test_국내_예약은_미국_세션을_보지_않는다(monitor):
         mock_dt.now.return_value.strftime.side_effect = lambda x: '1000' if x == '%H%M' else '20991231'
         monitor._check_orders()
     execute.assert_called_once()
+
+
+# ─────────────────────────────────────────────
+# [2026-12-07] 해외 예약 발주에 거래소 코드를 싣는다 — 종전에는 OVRS_EXCG_CD 가 null 로 나갔다
+# ─────────────────────────────────────────────
+
+_US_BUY = {'id': 31, 'cano': '12345678', 'acnt': '01', 'code': 'KO', 'market': 'US',
+           'order_type': 'buy', 'name': 'Coca-Cola', 'qty': 2, 'order_price': 60.5,
+           'condition_type': 'PRICE_BELOW'}
+
+
+def test_overseas_reserved_order_sends_the_exchange_code(monitor):
+    """해외 예약은 탐색한 거래소 코드를 place_order 에 넘긴다(한투 주문 본문의 OVRS_EXCG_CD)."""
+    _, place = _execute(monitor, dict(_US_BUY), excd='NYS')
+    place.assert_called_once()
+    assert place.call_args.kwargs.get('exchange_code') == 'NYS'
+
+
+def test_overseas_reserved_order_without_exchange_is_not_sent_and_stays_pending(monitor):
+    """거래소를 못 찾으면 발주하지 않고 PENDING 으로 되돌린다(아무것도 안 나갔으므로 재시도해도 안전)."""
+    with patch('modules.reserved_order_monitor.db_manager.db.update_reserved_order_status') as status, \
+         patch('modules.reserved_order_monitor.api.find_best_exchange_code', return_value=None), \
+         patch('modules.reserved_order_monitor.api.send_telegram_message'), \
+         patch('modules.reserved_order_monitor.api.place_order') as place:
+        monitor._execute_order(dict(_US_BUY), "테스트 사유")
+    place.assert_not_called()
+    assert status.call_args_list[-1].args == (31, 'PENDING'), status.call_args_list
+
+
+def test_domestic_reserved_order_does_not_look_up_an_exchange(monitor):
+    """국내 예약은 거래소 탐색을 타지 않고 호출 모양도 그대로다."""
+    order = {'id': 32, 'cano': '12345678', 'acnt': '01', 'code': '005930', 'market': 'KR',
+             'order_type': 'buy', 'name': '삼성전자', 'qty': 1, 'order_price': 80000,
+             'condition_type': 'PRICE_BELOW'}
+    with patch('modules.reserved_order_monitor.api.find_best_exchange_code') as lookup:
+        _, place = _execute(monitor, order)
+    lookup.assert_not_called()
+    assert place.call_args.kwargs == {}
+
+
+def test_overseas_reserved_order_body_carries_the_trade_exchange(monitor):
+    """끝까지 — 한투 주문 본문의 OVRS_EXCG_CD 가 주문용 표기(NYSE)로 채워진다(정규장 창구)."""
+    from api import orders as api_orders
+    sent = {}
+
+    def fake_call_api(url_path, market, category, action, data=None, method=None, tr_id=None, **kw):
+        sent.update(url=url_path, data=dict(data or {}))
+        return {'rt_cd': '0', 'output': {'ODNO': '0000123'}}
+
+    with patch('modules.reserved_order_monitor.db_manager.db.update_reserved_order_status'), \
+         patch('modules.reserved_order_monitor.db_manager.db.cancel_other_reserved_orders', return_value=[]), \
+         patch('modules.reserved_order_monitor.db_manager.db.insert_trade'), \
+         patch('modules.reserved_order_monitor.analysis.get_snapshot', return_value=None), \
+         patch('modules.reserved_order_monitor.api.send_telegram_message'), \
+         patch('modules.reserved_order_monitor.api.find_best_exchange_code', return_value='NYS'), \
+         patch('modules.auto_trade.AutoTrader'), \
+         patch('modules.auto_trade.ConclusionMonitor'), \
+         patch.object(api_orders, '_us_day_session', return_value=False), \
+         patch('api._paper_active', return_value=False), \
+         patch('api.config.session.is_toss', False), \
+         patch('api._prepare_account_params', return_value=('12345678', '01')), \
+         patch('api.call_api', side_effect=fake_call_api):
+        monitor._execute_order(dict(_US_BUY), "테스트 사유")
+    assert sent['data']['OVRS_EXCG_CD'] == 'NYSE', sent
+    assert sent['url'].endswith('/trading/order')

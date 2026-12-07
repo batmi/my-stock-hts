@@ -847,14 +847,27 @@ class ReservedOrderMonitor:
             else:
                 ord_dvsn = "00"
                 price_str = str(int(order_price)) if order['market'] == 'KR' else str(order_price)
-        
+
+            # [Fix 2026-12-07] 해외는 거래소 코드를 함께 보낸다. 예약 테이블에는 거래소 열이 없고,
+            #  종전에는 exchange_code 없이 불러 한투 주문 본문의 OVRS_EXCG_CD 가 빈 값(null)으로
+            #  나갔다 — 한투 모드의 해외 예약은 발동할 때마다 거부돼 FAILED 로 굳었다(토스는 거래소
+            #  코드를 쓰지 않아 무관). 수동 주문 화면과 같은 탐색(캐시 → NAS·NYS·AMS 시세 조회)을 쓴다.
+            #  못 찾으면 발주 전 오류다 — 아무것도 안 나갔으므로 PENDING 으로 되돌려 다음 주기에 다시 본다.
+            order_kw = {}
+            if market_str == "overseas":
+                excd = api.find_best_exchange_code(order['code'])
+                if not excd:
+                    raise RuntimeError(f"거래소 코드를 찾지 못했습니다({order['code']})")
+                order_kw['exchange_code'] = excd
+
             # [계좌 라우팅] 예약주문은 등록 시점의 계좌(order['cano'])에 매여 있다. 이 감시 루프는
             #  전용 스레드(ReservedOrderMonitor)에서 돌고, 계좌 컨텍스트는 threading.local이라
             #  상속되지 않는다 — 명시하지 않으면 자동매매 계좌에 걸어 둔 예약이 수동 계좌에서
             #  발주된다.
             with utils.AccountContext(order.get('cano')):
                 sent = True
-                res = api.place_order(market_str, order['order_type'], order['code'], order_qty, price_str, ord_dvsn)
+                res = api.place_order(market_str, order['order_type'], order['code'], order_qty, price_str, ord_dvsn,
+                                      **order_kw)
         except Exception as e:
             self._abort_execution(order, e, sent)
             return
