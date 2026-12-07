@@ -635,9 +635,15 @@ def get_overseas_open_orders(cano=None, acnt_prdt_cd=None):
         return _api()._toss_open_orders('overseas')
     cano, acnt_prdt_cd = _api()._prepare_account_params(cano, acnt_prdt_cd)
     all_orders = []
+    seen = set()        # (주문일자, 주문번호) — 거래소별 조회가 같은 주문을 다시 돌려줄 때 한 번만 담는다
     ok_any = False      # 거래소 하나라도 읽었는가 (전부 실패면 '없음'이 아니라 '모름')
     # [수정] 실전 투자 시에도 모든 거래소 조회 (NYSE, AMEX 누락 방지)
     # 단, API 호출 횟수가 늘어나므로 Rate Limit 주의 필요
+    # [Fix 2026-12-07] 한투 규격(inquire-nccs OVRS_EXCG_CD): "NASD 인 경우만 미국전체로 조회되며 나머지
+    #  거래소 코드는 해당 거래소만 조회됨". 그러면 뉴욕·아멕스 종목의 미체결은 NASD 와 NYSE/AMEX 조회에
+    #  두 번 나온다(텔레그램 미체결·정정취소 목록에 같은 주문이 두 줄). 같은 포털의 다른 문구는 NASD 를
+    #  '나스닥'으로만 적어(공식 저장소 이슈 #81 이 확인 요청 중) 세 거래소 조회는 남기고, 주문번호로 중복만
+    #  걷는다 — 어느 쪽 동작이든 결과가 같다.
     target_exchanges = ["NASD", "NYSE", "AMEX"]
     
     for exc in target_exchanges:
@@ -656,7 +662,11 @@ def get_overseas_open_orders(cano=None, acnt_prdt_cd=None):
             if orders:
                 for o in orders:
                     if not o.get('ovrs_excg_cd'): o['ovrs_excg_cd'] = exc
-                all_orders.extend(orders)
+                    key = (str(o.get('ord_dt') or ''), str(o.get('odno') or '').strip())
+                    if key[1] and key in seen:
+                        continue
+                    seen.add(key)
+                    all_orders.append(o)
         else:
             logger.warning(f"[미체결] 해외 미체결 조회 실패({exc}): "
                            f"{res.get('msg_cd')} {res.get('msg1')}")

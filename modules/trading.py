@@ -813,6 +813,21 @@ def send_order(order_type):
                 phase = ('pre' if "0400" <= hm < "0930" else
                          'regular' if "0930" <= hm < "1600" else
                          'after' if "1600" <= hm <= "2000" else 'day')
+            elif not api.us_order_accepted(phase):
+                # [2026-12-07] 거래소는 열려 있지만 한투가 주문을 받지 않는 시간(애프터 KST 07:00 종료 ~
+                #  주간거래 10:00 시작, 반일장 애프터는 ET 15:00 종료 — api.sessions 주석의 한투 FAQ).
+                #  종전에는 '애프터마켓 접수'로 안내하고 보내 거부됐다.
+                config.console.print(
+                    f"\n[bold yellow]⚠️ 증권사가 지금 미국 주식 주문을 받지 않는 시간입니다 "
+                    f"[dim](현지시각 {now_et.strftime('%m-%d %H:%M')} ET)[/dim][/bold yellow]")
+                config.console.print(
+                    "[dim]한국투자증권: 애프터마켓 KST 07:00 종료(연장 신청 계좌 09:00) · 주간거래 10:00 시작 · "
+                    "반일장 애프터 ET 15:00 종료. 주문을 보내면 거부될 가능성이 높습니다.[/dim]")
+                utils.print_breadcrumb()
+                if Prompt.ask("그래도 주문을 진행하시겠습니까?",
+                              choices=["y", "n"], default="n") != "y":
+                    config.console.print("[yellow]주문이 취소되었습니다.[/yellow]")
+                    return False
             ord_dvsn, ord_dvsn_name = "00", _PHASE_NAME[phase]
 
             config.console.print(f"\n[cyan]◆ 미국 시장 시간 자동 판별: {ord_dvsn_name} [dim](현지시각: {now_et.strftime('%H:%M')} ET)[/dim][/cyan]")

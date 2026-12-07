@@ -39,7 +39,7 @@ def quiet(monkeypatch):
     config.FILE_DEBUG_LEVEL = original_level
 
 
-def _run_buy(phase, answers=("AAPL", "1", "150", "y"), et_hm="11:00"):
+def _run_buy(phase, answers=("AAPL", "1", "150", "y"), et_hm="11:00", accepted=True):
     """해외 매수 화면을 한 번 태우고 place_order 호출을 돌려준다(없으면 None)."""
     import datetime as dt
 
@@ -51,6 +51,7 @@ def _run_buy(phase, answers=("AAPL", "1", "150", "y"), et_hm="11:00"):
          patch('modules.trading.api.find_best_exchange_code', return_value="NAS"), \
          patch('modules.trading.api.fetch_overseas_buyable_quantity', return_value=10), \
          patch('modules.trading.api.us_session_phase', return_value=phase), \
+         patch('modules.trading.api.us_order_accepted', return_value=accepted), \
          patch('modules.trading.api.now_us_eastern',
                return_value=dt.datetime(2026, 9, 4, int(et_hm[:2]), int(et_hm[3:]))), \
          patch('modules.trading.analysis.print_table'), \
@@ -101,6 +102,17 @@ def test_the_user_can_still_force_an_order_when_closed():
     call = _run_buy("closed", answers=("AAPL", "1", "150", "y", "y"), et_hm="11:00")
     assert call is not None, "진행을 택했는데 주문이 나가지 않았다"
     assert call[0][5] == "00", "강행 시에는 시간대로 가장 가까운 세션을 고른다"
+
+
+def test_broker_closed_hours_ask_before_sending():
+    """[2026-12-07] 거래소는 열렸지만 한투가 받지 않는 시간(KST 07~10시) — 묻고, n 이면 보내지 않는다."""
+    call = _run_buy("after", answers=("AAPL", "1", "150", "n"), accepted=False)
+    assert call is None, "접수 시간이 아닌데 주문이 그대로 나갔다"
+
+
+def test_broker_closed_hours_can_still_be_forced():
+    call = _run_buy("after", answers=("AAPL", "1", "150", "y", "y"), accepted=False)
+    assert call is not None and call[0][5] == "00"
 
 
 # ─────────────────────────────────────────────

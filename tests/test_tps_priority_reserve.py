@@ -221,6 +221,9 @@ class StateChangingUrlCoverageTest(unittest.TestCase):
         "https://openapi.koreainvestment.com/uapi/domestic-stock/v1/trading/order-rvsecncl",
         "https://openapi.koreainvestment.com/uapi/overseas-stock/v1/trading/order",
         "https://openapi.koreainvestment.com/uapi/overseas-stock/v1/trading/order-rvsecncl",
+        # [2026-12-07] 미국 주간거래 전용 창구 — 종전 판정은 주문(daytime-order)을 몰랐다
+        "https://openapi.koreainvestment.com/uapi/overseas-stock/v1/trading/daytime-order",
+        "https://openapi.koreainvestment.com/uapi/overseas-stock/v1/trading/daytime-order-rvsecncl",
     ]
 
     QUERY_ENDPOINTS = [
@@ -252,7 +255,14 @@ class StateChangingUrlCoverageTest(unittest.TestCase):
                  + glob.glob("core/**/*.py", recursive=True))
         src = "\n".join(open(p, encoding='utf-8').read() for p in paths)
         used = set(re.findall(r"uapi/[a-z0-9/-]*", src))
-        orders = [u for u in used if "/order" in u]
+        #  [2026-12-07] 종전 거름망은 "/order" 였다 — '/daytime-order' 는 그 조각이 없어 이 검사를
+        #   빠져나갔다. 주소 끝 조각에 order 가 들어간 것을 모두 보고, 조회(inquire-*)만 뺀다.
+        def _is_order_path(u):
+            last = u.rstrip("/").rsplit("/", 1)[-1]
+            return "order" in last and not last.startswith("inquire")
+        orders = [u for u in used if _is_order_path(u)]
+        self.assertTrue(any("daytime-order" in u for u in orders),
+                        "주간거래 주문 주소를 거름망이 놓쳤다 — 이 검사의 범위가 다시 좁아졌다")
         self.assertTrue(orders, "주문 엔드포인트를 하나도 못 찾았다 — 이 검사가 무력하다")
         for u in orders:
             with self.subTest(endpoint=u):

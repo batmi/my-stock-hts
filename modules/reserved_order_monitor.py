@@ -205,10 +205,15 @@ class ReservedOrderMonitor:
     PENDING_FAIL_ALERT_STREAK = 6
 
     @staticmethod
-    def _us_market_open():
-        """미국 장(프리·정규·애프터·데이마켓)이 열려 있는가. 판정 실패는 닫힘으로 본다."""
+    def _us_market_open(now=None):
+        """미국 장이 열려 있고 증권사가 지금 주문을 받는가. 판정 실패는 닫힘으로 본다.
+
+        [2026-12-07] 거래소 세션만 보면 한투가 주문을 받지 않는 KST 07:00~10:00(애프터 종료~주간거래
+         시작)에도 발동해 거부되고 FAILED 로 소진된다 — api.us_order_accepted 가 접수 시간을 더한다.
+        """
         try:
-            return api.us_session_phase() != 'closed'
+            phase = api.us_session_phase()
+            return phase != 'closed' and api.us_order_accepted(phase, now)
         except Exception as e:      # noqa: BLE001
             logger.warning(f"[예약감시] 미국 세션 판정 실패 — 이번 주기 해외 예약은 건너뜁니다: {e}")
             return False
@@ -254,6 +259,7 @@ class ReservedOrderMonitor:
         now_time_str_short = now.strftime("%H%M")
         now_time_str_full = now.strftime("%Y%m%d%H%M")
         today_str = now.strftime("%Y%m%d")
+        us_expiry_day = None          # 해외 예약 만료 기준일 — 해외 예약이 있을 때 한 번만 묻는다
         current_prices = {}
         
         # 차트 조회가 필요한 종목 식별 (RATE LIMIT 방어용 캐시 예열)
@@ -292,7 +298,21 @@ class ReservedOrderMonitor:
                 is_overseas = (order['market'] == 'US')
             
                 expire_dt = order.get('expire_dt')
-                if expire_dt and expire_dt != "20991231" and today_str > expire_dt:
+                # [Fix 2026-12-07] 해외 예약의 만료는 '미국 세션 귀속일'로 판정한다. 종전에는 한국 날짜라
+                #  KST 23:30(정규장 개장)에 건 '당일' 예약이 30분 뒤 자정에 만료됐고, 한국 낮(데이마켓·
+                #  거래소 야간 세션)에 건 예약은 그날 밤 정규장을 30분만 보고 사라졌다. 귀속일
+                #  (market_today(True): 데이마켓은 다음 거래일, 휴장은 직전 거래일)은 늘 한국 날짜와 같거나
+                #  하루 이르므로, 종전보다 일찍 만료되는 경우는 없다. '당일' = 그 미국 거래일의 애프터 종료까지.
+                expiry_today = today_str
+                if is_overseas and expire_dt and expire_dt != "20991231":
+                    if us_expiry_day is None:
+                        try:
+                            us_expiry_day = str(api.market_today(True)) or today_str
+                        except Exception as e:      # noqa: BLE001 - 판정 실패는 종전 기준(한국 날짜)
+                            logger.warning(f"[예약감시] 미국 세션 귀속일 판정 실패 — 한국 날짜로 만료를 봅니다: {e}")
+                            us_expiry_day = today_str
+                    expiry_today = us_expiry_day
+                if expire_dt and expire_dt != "20991231" and expiry_today > expire_dt:
                     db_manager.db.update_reserved_order_status(order['id'], 'EXPIRED')
                     api.send_telegram_message(f"🗑 [예약 주문 만료]\n종목: {order['name']}({order['code']})\n사유: 설정된 유효 기간({expire_dt[:4]}-{expire_dt[4:6]}-{expire_dt[6:8]}) 경과로 자동 취소되었습니다.")
                 
@@ -336,7 +356,7 @@ class ReservedOrderMonitor:
                 #  하다 — 예약이 그 시간에 발동하지 않았다. 반대로 주말·휴장(미국 장 없음)에는 감시해
                 #  발동하면 거부되어 FAILED 로 굳었다. 판정은 주문 창구와 같은 us_session_phase 하나를 쓴다.
                 #  판정이 실패하면 발동하지 않는다(닫힌 장에 발주해 예약을 소진하는 쪽이 더 나쁘다).
-                if is_overseas and not self._us_market_open():
+                if is_overseas and not self._us_market_open(now):
                     continue
 
                 trigger, reason = False, ""
@@ -828,7 +848,11 @@ class ReservedOrderMonitor:
                             curr = utils.adjust_to_tick(
                                 adj_price, is_overseas=False,
                                 is_etf=api.is_domestic_etf_etn(order['code'], order.get('name')))
-                        price_str = str(int(curr)) if curr > 0 else "0"
+                        if curr <= 0:
+                            # [Fix 2026-12-07] 종전에는 "0" 원 지정가로 보내 거부되고 예약이 FAILED 로
+                            #  소진됐다. 발주 전 실패이므로 PENDING 으로 되돌려 다음 주기에 다시 본다.
+                            raise RuntimeError(f"현재가 조회 실패 — 시장가 예약을 지정가로 바꿀 수 없습니다({order['code']})")
+                        price_str = str(int(curr))
                     else:
                         ord_dvsn = "01"
                         price_str = "0"
@@ -843,7 +867,9 @@ class ReservedOrderMonitor:
                         if curr_price >= 1.0: price_str = f"{curr_price:.2f}"
                         else: price_str = f"{curr_price:.4f}"
                     else:
-                        price_str = "0"
+                        # [Fix 2026-12-07] 해외는 시장가가 없다(늘 지정가 00) — "0" 달러 지정가로 보내면
+                        #  거부되고 예약이 FAILED 로 소진됐다. 발주 전 실패로 PENDING 에 되돌린다.
+                        raise RuntimeError(f"현재가 조회 실패 — 시장가 예약을 지정가로 바꿀 수 없습니다({order['code']})")
             else:
                 ord_dvsn = "00"
                 price_str = str(int(order_price)) if order['market'] == 'KR' else str(order_price)

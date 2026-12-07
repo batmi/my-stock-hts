@@ -535,6 +535,44 @@ def us_regular_close_fixed():
         return False
 
 
+# [2026-12-07] 한국투자증권의 미국 주문 접수 시간 — 거래소 세션(us_session_phase)과 다르다.
+#  출처: 한투 API 포털 FAQ '미국주식 API 지원 거래시간'(2026-04-15)·'[미국거래 필독] 미국주식 주문 시
+#  유의사항', 해외주식 주문·미국주간주문 API 규격.
+#    프리 KST 18:00~23:30(서머타임 17:00~22:30) · 정규 23:30~06:00(22:30~05:00) — 일반 주문 API
+#    애프터 06:00~07:00(05:00~07:00), 연장 신청 계좌만 07:00~09:00 — 일반 주문 API
+#    주간거래 10:00~18:00(10:00~17:00) — 미국주간주문 API
+#    반일장: 정규 23:30~03:00, 애프터 03:00~05:00(02:00~04:00) = ET 13:00~15:00
+#  즉 한투는 KST 07:00(연장 09:00)~10:00 에 미국 주문을 어디서도 받지 않는다. 거래소 애프터는 ET 20:00
+#  까지라 이 시간을 'after'(여름 09~10시는 'day')로 보는 세션 판정과 어긋난다. 토스는 해당 없다.
+KIS_US_DAY_START_KST = "1000"
+KIS_US_EARLY_AFTER_END_ET = "1500"
+
+
+def us_order_accepted(phase=None, now=None):
+    """지금 증권사가 미국 주식 주문을 받는가 — 세션 판정에 한투 접수 시간을 더한다.
+
+    phase: 호출부가 이미 구한 us_session_phase() 값(없으면 여기서 구한다).
+    now:   한국 시각(datetime). 호출부의 시계를 그대로 쓰게 해 판정이 한 시각을 보게 한다.
+    """
+    phase = phase or us_session_phase()
+    if phase == 'closed':
+        return False
+    if getattr(config.session, 'is_toss', False):
+        return True
+    kst_hm = (now or datetime.now()).strftime('%H%M')
+    if phase == 'after':
+        try:
+            et = _api().now_us_eastern()
+            if us_early_close_day(et):
+                return et.strftime('%H%M') < KIS_US_EARLY_AFTER_END_ET
+        except Exception:      # noqa: BLE001 - 반일장 판정 실패는 평일 규칙으로
+            pass
+        return kst_hm < (getattr(config, 'KIS_US_AFTER_END_KST', "0700") or "0700")
+    if phase == 'day':
+        return kst_hm >= KIS_US_DAY_START_KST
+    return True
+
+
 def market_session_label(is_overseas=False, is_domestic_etf=False):
     """현재 세션 라벨과 rich 스타일을 (텍스트, 스타일)로 반환한다.
 

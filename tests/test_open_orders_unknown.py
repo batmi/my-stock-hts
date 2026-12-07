@@ -77,6 +77,31 @@ def test_overseas_partial_failure_returns_what_was_read(monkeypatch):
     assert out is not None and len(out) == 1
 
 
+def test_overseas_same_order_from_two_exchange_queries_is_listed_once(monkeypatch):
+    """[2026-12-07] 한투 규격: NASD 조회는 미국 전체 — 뉴욕 종목 미체결이 NASD·NYSE 조회에 두 번 나온다."""
+    monkeypatch.setattr(api, '_prepare_account_params', lambda c, a: ("1", "01"))
+    ko = {'ord_dt': '20261208', 'odno': '0030001', 'pdno': 'KO', 'ovrs_excg_cd': 'NYSE'}
+    nvda = {'ord_dt': '20261208', 'odno': '0030002', 'pdno': 'NVDA', 'ovrs_excg_cd': 'NASD'}
+    seq = iter([{'rt_cd': '0', 'output': [dict(nvda), dict(ko)]},     # NASD = 미국 전체
+                {'rt_cd': '0', 'output': [dict(ko)]},                 # NYSE
+                {'rt_cd': '0', 'output': []}])                        # AMEX
+    with patch.object(api, 'call_api', side_effect=lambda *a, **k: next(seq)):
+        out = api.get_overseas_open_orders()
+    assert sorted(o['odno'] for o in out) == ['0030001', '0030002']
+
+
+def test_overseas_same_order_number_on_another_day_is_kept(monkeypatch):
+    """주문번호는 당일 채번이다([[odno-daily-reset]]) — 날짜가 다르면 다른 주문이다."""
+    monkeypatch.setattr(api, '_prepare_account_params', lambda c, a: ("1", "01"))
+    a = {'ord_dt': '20261207', 'odno': '0000001', 'pdno': 'AAPL'}
+    b = {'ord_dt': '20261208', 'odno': '0000001', 'pdno': 'MSFT'}
+    seq = iter([{'rt_cd': '0', 'output': [a, b]}, {'rt_cd': '0', 'output': []},
+                {'rt_cd': '0', 'output': []}])
+    with patch.object(api, 'call_api', side_effect=lambda *a, **k: next(seq)):
+        out = api.get_overseas_open_orders()
+    assert len(out) == 2
+
+
 # --------------------------------------------------------------------------
 # 게이트가 실제로 내려가는가
 # --------------------------------------------------------------------------

@@ -181,8 +181,11 @@ class OrderOutcomeUnknown(Exception):
 
 # 상태를 바꾸는 엔드포인트(주문·정정·취소). 조회는 몇 번 다시 보내도 무해하지만
 #  이쪽은 한 번 더 나가면 포지션이 하나 더 생긴다.
+#  [Fix 2026-12-07] 미국 주간거래 주문(trading/daytime-order)은 위 어느 조각에도 걸리지 않아,
+#   응답이 유실되면 재전송 루프로 넘어갔다(이중 주문). 정정·취소(daytime-order-rvsecncl)는
+#   'order-rvsecncl' 로 이미 잡혔다.
 _STATE_CHANGING_URL_HINTS = ("order-cash", "order-credit", "order-rvsecncl",
-                             "order-resv", "trading/order")
+                             "order-resv", "trading/order", "daytime-order")
 
 
 def _is_state_changing(method, url):
