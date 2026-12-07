@@ -46,6 +46,15 @@ TR_ID_CONFIG = {
             "cancel": "TTTT1004U",
             "revise": "TTTT1004U"
         },
+        # 미국 주간거래 전용 TR(지정가만) — 경로가 달라 api.orders 가 tr_id 를 직접 넘긴다
+        "day_trade": {
+            "buy": "TTTS6036U",
+            "sell": "TTTS6037U",
+        },
+        "day_modify": {
+            "cancel": "TTTS6038U",
+            "revise": "TTTS6038U"
+        },
         "inquiry": {
             "balance": "TTTS3012R",
             "open_orders": "TTTS3018R",
@@ -103,7 +112,10 @@ API_URLS = {
         },
         "TRADING": {
             "ORDER": "/uapi/overseas-stock/v1/trading/order",
-            "REVISE_CANCEL": "/uapi/overseas-stock/v1/trading/order-rvsecncl"
+            "REVISE_CANCEL": "/uapi/overseas-stock/v1/trading/order-rvsecncl",
+            # 미국 주간거래(데이마켓) 전용 — 한투 공식 예제 daytime_order / daytime_order_rvsecncl
+            "DAY_ORDER": "/uapi/overseas-stock/v1/trading/daytime-order",
+            "DAY_REVISE_CANCEL": "/uapi/overseas-stock/v1/trading/daytime-order-rvsecncl"
         },
         "INQUIRY": {
             "BALANCE": "/uapi/overseas-stock/v1/trading/inquire-balance",

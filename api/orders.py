@@ -51,6 +51,23 @@ _AFTER_MARKET_ORD_DVSN = {"00": "41", "01": "44", "03": "44", "04": "47",
 _AFTER_MARKET_CODES = frozenset(_AFTER_MARKET_ORD_DVSN.values())
 
 
+def _us_day_session():
+    """한투 미국 주문을 주간거래 전용 창구로 보낼 때인가 — 세션 판정의 정본(us_session_phase)을 따른다.
+
+    [2026-12-07] 종전에는 수동 주문 화면이 세션마다 ORD_DVSN 을 32/34/31 로 바꿔 **일반 주문 API**
+     로 보냈다. 한투 공식 예제(order.py)에서 그 값은 세션이 아니라 주문 유형이다 — 32=LOO(장개시
+     지정가)·34=LOC(장마감지정가)·31=MOO(장개시시장가, 매도 전용). 주간거래는 별도 API
+     (daytime-order, TTTS6036U/6037U, 지정가 00 만)로만 받는다. 그래서 데이마켓 매수는 거부되고
+     매도는 다음 정규장 시가에 시장가로 팔리는 주문이 됐다. 주문을 보내는 순간의 세션으로 창구를
+     고른다(화면 표기와 발주 사이에 세션이 바뀌어도 보낼 때의 세션이 맞다).
+    판정이 실패하면 일반 창구로 보낸다(종전 경로 — 주간 창구로 잘못 보내는 것보다 거부가 낫다).
+    """
+    try:
+        return _api().us_session_phase() == 'day'
+    except Exception:      # noqa: BLE001
+        return False
+
+
 def after_market_ord_dvsn(ord_dvsn):
     """지금이 KRX 애프터마켓이면 정규장 주문 유형코드를 애프터 전용 코드로 바꾼다. 아니면 그대로."""
     code = str(ord_dvsn or "")
@@ -321,6 +338,7 @@ def _place_order_impl(market, action, code, qty, price, ord_dvsn, exchange_code=
                         'msg1': f'해외 주문 결과 불명(응답 유실): {e}', 'output': {}}
             return _reconcile_unknown_order(action, code, qty, str(e))
     cano, acnt = _api()._prepare_account_params(None, None)
+    tr_id = None              # None 이면 call_api 가 TR_ID_CONFIG[market][category][action] 에서 고른다
     
     if market == "domestic":
         url_path = constants.API_URLS["DOMESTIC"]["TRADING"][action.upper()]
@@ -366,11 +384,16 @@ def _place_order_impl(market, action, code, qty, price, ord_dvsn, exchange_code=
             "ORD_QTY": str(qty), "OVRS_ORD_UNPR": str(price), 
             "ORD_SVR_DVSN_CD": "0", "ORD_DVSN": ord_dvsn
         }
+        if _us_day_session():
+            # 주간거래 전용 창구 — 지정가(00)만 받는다(공식 예제 daytime_order 의 본문 그대로).
+            url_path = constants.API_URLS["OVERSEAS"]["TRADING"]["DAY_ORDER"]
+            tr_id = constants.TR_ID_CONFIG["overseas"]["day_trade"][action]
+            data.update({"ORD_DVSN": "00", "CTAC_TLNO": "", "MGCO_APTM_ODNO": ""})
 
     # [Fix 2026-08-10] 응답이 유실되면 재전송하지 않고 조회로 확인한다.
     #  해외는 당일 주문 대사 경로가 없어 확인 없이 '결과 불명'으로 남긴다(자동매매는 국내 전용).
     try:
-        return _api().call_api(url_path, market, category, action, data=data, method="POST")
+        return _api().call_api(url_path, market, category, action, data=data, method="POST", tr_id=tr_id)
     except _api().OrderOutcomeUnknown as e:
         if market != "domestic":
             return {'rt_cd': '1', 'msg_cd': 'ORDER_UNKNOWN',
@@ -420,6 +443,7 @@ def revise_cancel_order(market, action, org_no, code, qty, price, type_cd, ord_d
             return {'rt_cd': '1', 'msg_cd': 'ORDER_UNKNOWN',
                     'msg1': f'정정/취소 결과 불명(응답 유실): {e}', 'output': {}}
     cano, acnt = _api()._prepare_account_params(None, None)
+    tr_id = None
     
     if market == "domestic":
         url_path = constants.API_URLS["DOMESTIC"]["TRADING"]["REVISE_CANCEL"]
@@ -445,6 +469,11 @@ def revise_cancel_order(market, action, org_no, code, qty, price, type_cd, ord_d
         url_path = constants.API_URLS["OVERSEAS"]["TRADING"]["REVISE_CANCEL"]
         data = {"CANO": cano, "ACNT_PRDT_CD": acnt, "OVRS_EXCG_CD": trade_excd, "PDNO": code, "ORGN_ODNO": org_no, "RVSE_CNCL_DVSN_CD": type_cd, "ORD_QTY": str(qty), "OVRS_ORD_UNPR": str(price)}
         category = "modify"
+        if _us_day_session():
+            # 주간거래 중에는 주간 주문만 살아 있다 — 정정·취소도 주간 전용 창구(TTTS6038U)로 보낸다.
+            url_path = constants.API_URLS["OVERSEAS"]["TRADING"]["DAY_REVISE_CANCEL"]
+            tr_id = constants.TR_ID_CONFIG["overseas"]["day_modify"][action]
+            data.update({"CTAC_TLNO": "", "MGCO_APTM_ODNO": "", "ORD_SVR_DVSN_CD": "0"})
     
     # action 파라미터는 TR_ID 조회를 위해 사용됨 (modify/cancel)
     # [Fix 2026-08-10] 정정·취소도 응답 유실 시 재전송하지 않는다. 다만 주문과 달리
@@ -452,7 +481,7 @@ def revise_cancel_order(market, action, org_no, code, qty, price, type_cd, ord_d
     #  다시 보고 취소를 건다. 여기서는 실패로 돌려 그 흐름에 맡긴다.
     try:
         return _require_odno_rc(
-            _api().call_api(url_path, market, category, action, data=data, method="POST"),
+            _api().call_api(url_path, market, category, action, data=data, method="POST", tr_id=tr_id),
             action, code, org_no)
     except _api().OrderOutcomeUnknown as e:
         logger.warning(f"[ORDER_UNKNOWN] 정정/취소 응답 없음 — 재전송하지 않습니다. "

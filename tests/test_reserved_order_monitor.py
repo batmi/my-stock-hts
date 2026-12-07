@@ -97,8 +97,9 @@ def test_check_orders_trailing_buy(mock_execute, mock_update_low, mock_get_price
          'order_type': 'buy', 'market': 'US', 'name': 'Apple', 'qty': 5, 'order_price': 0, 'expire_dt': '20991231'}
     ]
     
-    with patch('modules.reserved_order_monitor.datetime') as mock_dt:
-        # 미국 주식은 08:00~16:00 사이에 감시를 생략하므로, 밤 10시(2200)로 모킹
+    with patch('modules.reserved_order_monitor.datetime') as mock_dt, \
+         patch('modules.reserved_order_monitor.api.us_session_phase', return_value='regular'):
+        # 해외 감시 여부는 미국 세션 판정이 정한다(벽시계와 무관하게 '정규장'으로 고정)
         mock_dt.now.return_value.strftime.side_effect = lambda x: '2200' if x == '%H%M' else '20991231'
         
         # 1. 가격 하락 -> 최저가 갱신 트리거 안됨
@@ -177,3 +178,64 @@ def test_ledger_records_the_price_actually_ordered_for_a_market_order(monitor):
     sent = float(place.call_args[0][4])
     assert sent > 0, "대조 조건이 깨졌다 — 시장가 단가가 계산되지 않았다"
     assert float(insert.call_args[0][4]) == pytest.approx(sent), "원장 단가가 0으로 남았다"
+
+
+# ─────────────────────────────────────────────
+# [2026-12-07] 해외 예약은 미국 장이 열린 구간에만 감시한다 — KST 08~16시 고정 생략 폐지
+# ─────────────────────────────────────────────
+
+_US_LIMIT_SELL = {'id': 21, 'code': 'NVDA', 'condition_type': 'LIMIT', 'target_price': 140.0,
+                  'order_type': 'sell', 'market': 'US', 'name': 'NVIDIA', 'qty': 1, 'order_price': 0,
+                  'expire_dt': '20991231'}
+
+
+def _run_us(monitor, phase, kst_hhmm):
+    """해외 지정가 매도 예약 하나를 kst_hhmm 시각·phase 세션에서 한 주기 돌린다 → (발동 mock, 시세 mock)."""
+    phase_kw = ({'side_effect': phase} if isinstance(phase, Exception) else {'return_value': phase})
+    with patch('modules.reserved_order_monitor.db_manager.db.get_pending_reserved_orders',
+               return_value=[dict(_US_LIMIT_SELL)]), \
+         patch('modules.reserved_order_monitor.api.get_current_price', return_value=150.0) as price, \
+         patch('modules.reserved_order_monitor.ReservedOrderMonitor._execute_order') as execute, \
+         patch('modules.reserved_order_monitor.api.us_session_phase', **phase_kw), \
+         patch('modules.reserved_order_monitor.datetime') as mock_dt:
+        mock_dt.now.return_value.strftime.side_effect = lambda x: kst_hhmm if x == '%H%M' else '20991231'
+        monitor._check_orders()
+    return execute, price
+
+
+@pytest.mark.parametrize("kst,phase", [("1200", "day"), ("0930", "day"), ("1500", "day"),
+                                       ("1900", "pre"), ("0100", "regular"), ("0700", "after")])
+def test_해외_예약은_미국_장이_열린_모든_구간에서_발동한다(monitor, kst, phase):
+    """종전 KST 08~16시 생략 창(데이마켓·거래소 야간 세션)에서도 발동해야 한다."""
+    execute, _ = _run_us(monitor, phase, kst)
+    execute.assert_called_once()
+    assert "지정가 도달" in execute.call_args[0][1]
+
+
+def test_미국_장이_닫혀_있으면_시세도_묻지_않고_발동하지_않는다(monitor):
+    """주말·휴장 — 종전에는 KST 08~16시 밖이면 감시해 발동했고, 거부되어 FAILED 로 굳었다."""
+    execute, price = _run_us(monitor, "closed", "2200")
+    execute.assert_not_called()
+    price.assert_not_called()
+
+
+def test_세션_판정이_실패하면_발동하지_않는다(monitor):
+    execute, price = _run_us(monitor, RuntimeError("calendar"), "2200")
+    execute.assert_not_called()
+    price.assert_not_called()
+
+
+def test_국내_예약은_미국_세션을_보지_않는다(monitor):
+    """국내 경로는 종전 게이트(domestic_trading_session_open) 그대로다."""
+    kr = {'id': 22, 'code': '000660', 'condition_type': 'LIMIT', 'target_price': 150000,
+          'order_type': 'sell', 'market': 'KR', 'name': 'SK하이닉스', 'qty': 1, 'order_price': 0,
+          'expire_dt': '20991231'}
+    with patch('modules.reserved_order_monitor.db_manager.db.get_pending_reserved_orders', return_value=[kr]), \
+         patch('modules.reserved_order_monitor.api.get_current_price', return_value=155000), \
+         patch('modules.reserved_order_monitor.ReservedOrderMonitor._execute_order') as execute, \
+         patch('modules.reserved_order_monitor.api.us_session_phase',
+               side_effect=AssertionError("국내 예약이 미국 세션을 물었다")), \
+         patch('modules.reserved_order_monitor.datetime') as mock_dt:
+        mock_dt.now.return_value.strftime.side_effect = lambda x: '1000' if x == '%H%M' else '20991231'
+        monitor._check_orders()
+    execute.assert_called_once()

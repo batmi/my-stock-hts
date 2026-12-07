@@ -204,6 +204,15 @@ class ReservedOrderMonitor:
     #   멈춘 상태는 1분 안에 드러난다.
     PENDING_FAIL_ALERT_STREAK = 6
 
+    @staticmethod
+    def _us_market_open():
+        """미국 장(프리·정규·애프터·데이마켓)이 열려 있는가. 판정 실패는 닫힘으로 본다."""
+        try:
+            return api.us_session_phase() != 'closed'
+        except Exception as e:      # noqa: BLE001
+            logger.warning(f"[예약감시] 미국 세션 판정 실패 — 이번 주기 해외 예약은 건너뜁니다: {e}")
+            return False
+
     def _check_orders(self):
         try:
             #  [Fix 2026-09-06] 종전에는 실패도 빈 목록이라 아래 `if not pending_orders`
@@ -321,8 +330,13 @@ class ReservedOrderMonitor:
                 if (not is_overseas and api.domestic_etf_untraded_window()
                         and api.is_domestic_etf_etn(order['code'], order.get('name'))):
                     continue
-                # 해외 주식은 한국 시간 기준 주간(08:00 ~ 16:00)에 감시 생략 (서머타임 넉넉히 고려)
-                if is_overseas and ("0800" <= now_time_str_short < "1600"):
+                # [Fix 2026-12-07] 해외는 미국 장이 열린 구간(프리·정규·애프터·데이마켓)에만 감시·발동한다.
+                #  종전에는 'KST 08:00~16:00 은 미국 장이 없다'고 보고 그 시간만 건너뛰었다. 그러나 그 시간은
+                #  한투·토스 데이마켓(주간거래)이고, 2026-12-07 부터는 거래소 야간 세션(KST 11~18시)이기도
+                #  하다 — 예약이 그 시간에 발동하지 않았다. 반대로 주말·휴장(미국 장 없음)에는 감시해
+                #  발동하면 거부되어 FAILED 로 굳었다. 판정은 주문 창구와 같은 us_session_phase 하나를 쓴다.
+                #  판정이 실패하면 발동하지 않는다(닫힌 장에 발주해 예약을 소진하는 쪽이 더 나쁘다).
+                if is_overseas and not self._us_market_open():
                     continue
 
                 trigger, reason = False, ""

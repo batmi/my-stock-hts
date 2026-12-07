@@ -72,18 +72,17 @@ def _run_buy(phase, answers=("AAPL", "1", "150", "y"), et_hm="11:00"):
 # 1. api 의 세션 판정이 주문 구분으로 이어지는가
 # ─────────────────────────────────────────────
 
-@pytest.mark.parametrize("phase,ord_dvsn", [
-    ("pre", "32"),
-    ("regular", "00"),
-    ("after", "34"),
-    ("day", "31"),
-])
-def test_session_phase_decides_the_order_division(phase, ord_dvsn):
+@pytest.mark.parametrize("phase", ["pre", "regular", "after", "day"])
+def test_every_session_sends_a_plain_limit_order(phase):
+    """[2026-12-07] 세션마다 32/34/31 을 보내던 자리 — 한투에서 그 값은 LOO/LOC/MOO(주문 유형)다.
+
+    모든 세션이 지정가(00)다. 주간거래 전용 창구는 api.place_order 가 고른다(test_us_day_order).
+    """
     call = _run_buy(phase)
     assert call is not None, f"{phase}: 주문이 나가지 않았다"
     args, _ = call
     assert args[0] == "overseas"
-    assert args[5] == ord_dvsn, f"{phase} 인데 ord_dvsn={args[5]}"
+    assert args[5] == "00", f"{phase} 인데 ord_dvsn={args[5]}"
 
 
 # ─────────────────────────────────────────────

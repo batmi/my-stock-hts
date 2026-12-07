@@ -462,13 +462,37 @@ def domestic_session_phase():
     return 'closed'
 
 
+# [2026-12-07] 미국 조기 폐장일(반일장) — 정규장 13:00 ET 마감, 연장거래 17:00 ET 마감.
+#  휴장일 판정(holidays 라이브러리·XNYS)은 반일장을 모른다. 그래서 종전에는 그날도 16:00 까지
+#  '정규장', 20:00 까지 '애프터'로 표기하고 주문 세션도 그렇게 안내했다. NYSE·나스닥의 반일장은
+#  고정 규칙이다: 추수감사절 다음 날, 그리고 7월 3일·12월 24일이 월~목이면 그날
+#  (금요일이면 다음 날 공휴일의 대체 휴장으로 아예 닫힌다). 2019~2026 공시 일정과 일치 확인.
+#  규칙 밖의 임시 반일장이 생기면 config.US_EARLY_CLOSE_DAYS(YYYYMMDD 목록)에 넣는다.
+US_EARLY_CLOSE_HM = "1300"
+US_EARLY_AFTER_END_HM = "1700"
+
+
+def us_early_close_day(day):
+    """day(date·datetime, 미국 동부 날짜)가 미국 증시 반일장인가."""
+    d = day.date() if isinstance(day, datetime) else day
+    if d.strftime('%Y%m%d') in set(getattr(config, 'US_EARLY_CLOSE_DAYS', []) or []):
+        return True
+    if d.month == 11:
+        first = d.replace(day=1)
+        thanksgiving = first + timedelta(days=(3 - first.weekday()) % 7 + 21)   # 넷째 목요일
+        return d == thanksgiving + timedelta(days=1)
+    if (d.month, d.day) in ((7, 3), (12, 24)):
+        return d.weekday() <= 3
+    return False
+
+
 def us_session_phase():
     """미국 시장 세션 단계 (ET 기준, 서머타임 자동판별).
        'pre'     : 프리마켓 (ET 04:00~09:30)
-       'regular' : 정규장   (ET 09:30~16:00)
-       'after'   : 애프터마켓 (ET 16:00~20:00)
+       'regular' : 정규장   (ET 09:30~16:00, 반일장은 ~13:00)
+       'after'   : 애프터마켓 (ET 16:00~20:00, 반일장은 13:00~17:00)
        'day'     : 데이마켓/주간거래 (ET 20:00~익일 04:00, KST 주간)
-       'closed'  : 주말·휴장
+       'closed'  : 주말·휴장 (반일장 17:00~20:00 포함)
     주문 세션(ord_dvsn) 자동판별이 이 함수를 쓴다 — 반대가 아니다. 여기가 정본이다.
     """
     et = _api().now_us_eastern()
@@ -483,8 +507,11 @@ def us_session_phase():
         pass
     if hm < "0930":
         return 'pre'
-    if hm < "1600":
+    early = us_early_close_day(et)
+    if hm < (US_EARLY_CLOSE_HM if early else "1600"):
         return 'regular'
+    if early and hm >= US_EARLY_AFTER_END_HM:
+        return 'closed'          # 반일장 연장거래 종료 ~ 20:00(다음 귀속일 데이마켓 판정은 위 분기)
     return 'after'
 
 
@@ -532,6 +559,9 @@ def market_session_label(is_overseas=False, is_domestic_etf=False):
         if phase == 'day':
             return (f"데이마켓 · {clock}", "yellow")
         #  [2026-11-08] 휴장 중 값은 모드와 무관하게 정규장 종가다(us_regular_close_fixed).
+        #  [2026-12-07] 반일장 연장거래가 끝난 뒤(17:00~20:00)는 주말·공휴일이 아니다.
+        if "1300" <= et.strftime('%H%M') < "2000" and us_early_close_day(et):
+            return (f"장 마감(반일장) · 정규장 종가 · {clock}", "dim")
         return (f"휴장(주말·공휴일) · 정규장 종가 · {clock}", "dim")
 
     phase = domestic_session_phase()
@@ -638,7 +668,11 @@ def _us_close_passed_at():
         day = market_today(True)                 # 휴장 구간에서는 마지막 정규장 세션일(ET)
         now = datetime.now()
         offset_min = round((now - _api().now_us_eastern()).total_seconds() / 60)
-        ended = datetime.strptime(day, '%Y%m%d').replace(hour=20) + timedelta(minutes=offset_min)
+        day_dt = datetime.strptime(day, '%Y%m%d')
+        #  반일장은 연장거래가 17:00 에 끝나고 그때부터 휴장 구간이다 — 20:00 을 기다리면 그 사이
+        #   장중에 받은 미완성 봉이 '정규장 종가'로 보인다.
+        end_hour = int(US_EARLY_AFTER_END_HM[:2]) if us_early_close_day(day_dt) else 20
+        ended = day_dt.replace(hour=end_hour) + timedelta(minutes=offset_min)
         return ended if now >= ended else None
     except Exception:      # noqa: BLE001 - 판정 실패 시 종전 동작(캐시 유지)
         return None

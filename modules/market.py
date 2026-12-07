@@ -46,6 +46,21 @@ def _us_futures_closed_now():
     except Exception:
         return False
 
+def _cme_daily_break_now():
+    """CME 글로벡스 매일 휴식(월~목 17:00~18:00 ET)인가 — 지수선물·원자재 개장 표시(∙) 전용.
+
+    [2026-12-07] 종전에는 주말·휴장일만 닫힘으로 봐서, 매일 한 시간(KST 겨울 07~08시) 거래가 멈춘
+     동안에도 개장 점이 켜져 있었다. 금요일 17:00 이후는 주말 판정(_us_futures_closed_now)이 맡는다.
+     '전일 종가' 선택(_daily_prev_close_idx)에는 넣지 않는다 — 표시 점만 고치고 값 경로는 건드리지 않는다.
+     미국채 금리(현물)·달러인덱스(ICE)·환율은 CME 선물이 아니라 대상이 아니다(FUTURES_NAMES 만).
+    """
+    try:
+        et = api.now_us_eastern()
+        return et.weekday() <= 3 and et.hour == 17
+    except Exception:      # noqa: BLE001 - 판정 실패는 종전 동작(열림)
+        return False
+
+
 # yfinance 일봉 '종가'를 전일 기준으로 쓰지 않는 선물·원자재. 워커의 is_futures 와 다운로드
 #  그룹의 분봉 추가 수신이 같은 목록을 봐야 한다(한쪽만 넓히면 새 종목이 옛 경로로 빠진다).
 FUTURES_NAMES = ("나스닥 선물", "S&P500 선물", "다우존스 선물", "러셀2000 선물",
@@ -221,9 +236,13 @@ def is_market_open_for_index(name):
         if api.is_us_holiday_on(et_now.strftime("%Y%m%d")):
             return False
         et_t = et_now.hour * 100 + et_now.minute
-        return 930 <= et_t < 1600
+        #  [2026-12-07] 반일장(추수감사절 다음 날 등)은 13:00 에 닫힌다 — 종목 표 세션 표기와 같은 판정.
+        close_t = int(api.US_EARLY_CLOSE_HM) if api.us_early_close_day(et_now) else 1600
+        return 930 <= et_t < close_t
 
     if name in US_FUTURES_INDICES:
+        if name in FUTURES_NAMES and _cme_daily_break_now():
+            return False
         return not _us_futures_closed_now()
 
     if name in ASIA_SESSION_KST:

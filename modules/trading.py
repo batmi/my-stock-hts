@@ -784,12 +784,17 @@ def send_order(order_type):
             #        2026-09-05 토요일 KST 낮 → '데이마켓'. 둘 다 api 는 '휴장'이다.
             #  잘못된 세션 코드로 나간 주문은 거부되는데, 화면은 '정규장 접수'라고
             #  말하므로 왜 안 됐는지를 사람이 알 수 없다.
+            # [Fix 2026-12-07] 종전에는 세션마다 ORD_DVSN 을 32/34/31 로 바꿔 보냈다. 한투에서 그 값은
+            #  세션이 아니라 주문 유형이다(32=LOO·34=LOC·31=MOO 매도 전용 — 공식 예제 order.py).
+            #  프리·애프터 지정가가 장 시작/마감 단일가 주문이 됐고, 데이마켓 매도는 다음 정규장 시가에
+            #  시장가로 팔리는 주문이 됐다. 지금은 모든 세션에 지정가(00)를 보내고, 주간거래 전용
+            #  창구(daytime-order)는 api.place_order 가 보내는 순간의 세션으로 고른다.
             phase = api.us_session_phase()
-            _PHASE_ORD = {
-                'pre':     ("32", "프리마켓"),
-                'regular': ("00", "정규장"),
-                'after':   ("34", "애프터마켓"),
-                'day':     ("31", "데이마켓(주간거래)"),
+            _PHASE_NAME = {
+                'pre':     "프리마켓",
+                'regular': "정규장",
+                'after':   "애프터마켓",
+                'day':     "데이마켓(주간거래)",
             }
             now_et = api.now_us_eastern()
             if phase == 'closed':
@@ -808,7 +813,7 @@ def send_order(order_type):
                 phase = ('pre' if "0400" <= hm < "0930" else
                          'regular' if "0930" <= hm < "1600" else
                          'after' if "1600" <= hm <= "2000" else 'day')
-            ord_dvsn, ord_dvsn_name = _PHASE_ORD[phase]
+            ord_dvsn, ord_dvsn_name = "00", _PHASE_NAME[phase]
 
             config.console.print(f"\n[cyan]◆ 미국 시장 시간 자동 판별: {ord_dvsn_name} [dim](현지시각: {now_et.strftime('%H:%M')} ET)[/dim][/cyan]")
 
@@ -820,7 +825,7 @@ def send_order(order_type):
                     else:
                         price = f"{curr_price:.4f}"
                     
-                    if ord_dvsn == "31":
+                    if phase == 'day':
                         config.console.print(f"[yellow]안내: 주간거래(데이마켓)는 시장가 주문이 불가하므로 현재가(${price}) 지정가로 자동 변환됩니다.[/yellow]")
                     else:
                         config.console.print(f"[yellow]안내: 0(시장가)을 입력하여 현재가(${price}) 기준 지정가({ord_dvsn_name})로 주문을 접수합니다.[/yellow]")
