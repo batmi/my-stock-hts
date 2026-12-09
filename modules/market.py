@@ -34,8 +34,8 @@ def _us_futures_closed_now():
     """CME 글로벡스 휴장 여부 — 주말(금 17:00 ~ 일 18:00 ET) + 거래소 휴장일.
 
     휴장일(신정·성금요일·독립기념일·추수감사절·성탄절)은 종일 닫히거나 단축 운영이라
-    시세가 사실상 멈춘다. 표기(*)와 '전일 종가' 선택(_daily_prev_close_idx) 모두 이
-    판정을 쓰므로, 그날의 등락이 0%로 굳지 않게 휴장으로 본다.
+    시세가 사실상 멈춘다. '전일 종가' 선택(_daily_prev_close_idx)이 이 판정을 쓰므로, 그날의
+    등락이 0%로 굳지 않게 휴장으로 본다. (개장 표시(∙)는 종목별 시간표 ET_WEEKLY_SESSIONS 가 맡는다)
     """
     try:
         et = api.now_us_eastern()
@@ -46,19 +46,28 @@ def _us_futures_closed_now():
     except Exception:
         return False
 
-def _cme_daily_break_now():
-    """CME 글로벡스 매일 휴식(월~목 17:00~18:00 ET)인가 — 지수선물·원자재 개장 표시(∙) 전용.
-
-    [2026-12-07] 종전에는 주말·휴장일만 닫힘으로 봐서, 매일 한 시간(KST 겨울 07~08시) 거래가 멈춘
-     동안에도 개장 점이 켜져 있었다. 금요일 17:00 이후는 주말 판정(_us_futures_closed_now)이 맡는다.
-     '전일 종가' 선택(_daily_prev_close_idx)에는 넣지 않는다 — 표시 점만 고치고 값 경로는 건드리지 않는다.
-     미국채 금리(현물)·달러인덱스(ICE)·환율은 CME 선물이 아니라 대상이 아니다(FUTURES_NAMES 만).
-    """
-    try:
-        et = api.now_us_eastern()
-        return et.weekday() <= 3 and et.hour == 17
-    except Exception:      # noqa: BLE001 - 판정 실패는 종전 동작(열림)
+# 미국 동부(ET) 시각으로 도는 주간 세션 — 개장 표시(∙) 전용. 이름 → (일요일 개장, 금요일 마감,
+#  매일 휴식[(시작, 끝)], 휴장 달력). 시각은 HHMM, 휴식의 끝과 금요일 마감은 '그 시각부터 닫힘/열림'.
+#  '전일 종가' 선택(_daily_prev_close_idx)에는 쓰지 않는다 — 표시 점만 정하고 값 경로는 건드리지 않는다.
+#  [2026-12-09 실측] 화면 원천의 5분·1분봉에서 값이 멈추는 구간을 읽었다:
+#   · CME 지수선물·금속·에너지(브렌트=NYMEX BZ 포함): 일 18:00 ~ 금 17:00, 매일 17:00~18:00 휴식
+#   · 밀(CBOT ZW): 일 20:00 ~ 금 14:20, 매일 08:45~09:30·14:20~20:00 휴식(곡물 시간표, 하루 약 18시간)
+#   · 미국채 현물(TVC:USxxY): 일 19:00 ~ 금 17:30, 매일 17:30~19:00 휴식
+#   · 달러인덱스(DX-Y.NYB): 일 18:00 ~ 금 17:00, 매일 18:05~19:45 휴식(17~18시는 값이 움직인다)
+#   · 원달러(KRW=X): 일 19:00 ~ 금 17:30, 매일 휴식 없음, 미국 휴일(추수감사절·성탄절·신정)에도
+#     값이 움직여 휴장 달력을 두지 않는다
+#  [2026-12-07] 종전에는 전부 CME 시간표 하나로 봐서, 밀은 하루 6시간 넘게 거래가 없는데도 점이
+#   켜졌고 달러인덱스·미국채는 매일 휴식에도 점이 켜졌다.
+#  표는 지수 목록(US_FUTURES_INDICES) 뒤에 둔다(ET_WEEKLY_SESSIONS).
+def _et_weekly_session_open(session, et):
+    """et(미국 동부 naive datetime)가 주간 세션 안이면서 매일 휴식 밖인가."""
+    sun_open, fri_close, breaks, holiday_cal = session
+    wd, t = et.weekday(), et.hour * 100 + et.minute
+    if wd == 5 or (wd == 6 and t < sun_open) or (wd == 4 and t >= fri_close):
         return False
+    if holiday_cal and api.is_exchange_holiday(et, holiday_cal):
+        return False
+    return not any(s <= t < e for s, e in breaks)
 
 
 # yfinance 일봉 '종가'를 전일 기준으로 쓰지 않는 선물·원자재. 워커의 is_futures 와 다운로드
@@ -159,6 +168,20 @@ US_FUTURES_INDICES = [
     "미국채 2년물 금리", "미국채 5년물 금리", "미국채 10년물 금리", "미국채 30년물 금리",
     "달러인덱스", "달러환율"
 ]
+# 위 목록의 개장 시간표(_et_weekly_session_open 주석의 실측 근거). 목록에 넣으면 여기에도 넣는다.
+_CME_SESSION = (1800, 1700, ((1700, 1800),), "XCME")
+_TREASURY_SESSION = (1900, 1730, ((1730, 1900),), "XCME")
+ET_WEEKLY_SESSIONS = {
+    **{n: _CME_SESSION for n in FUTURES_NAMES},
+    "밀": (2000, 1420, ((845, 930), (1420, 2000)), "XCME"),
+    **{n: _TREASURY_SESSION for n in US_FUTURES_INDICES if n.startswith("미국채")},
+    "달러인덱스": (1800, 1700, ((1805, 1945),), "XCME"),
+    "달러환율": (1900, 1730, (), None),
+}
+# VIX 는 Cboe 가 정규장 밖(03:15~09:30 ET)에도 계산해 내보낸다 — 실측 03:15~16:15 연속.
+#  다른 미국 지수(나스닥·SOX 등)와 MSCI ETF 세 개의 화면 값은 정규장에만 움직인다.
+VIX_SESSION_ET = (315, 1615)
+VIX_EARLY_CLOSE_HM = 1315      # 반일장: 지수 옵션 마감(13:15)까지
 CRYPTO_INDICES = ["비트코인", "이더리움", "솔라나", "리플"]
 EU_INDICES = ["UK - FTSE 100", "France - CAC 40", "Germany - DAX 40", "Europe - STOXX 50"]
 KRX_SPOT_INDICES = ["코스피", "코스피200", "코스닥", "코스닥150", "V코스피200"]
@@ -174,16 +197,24 @@ INDEX_OPEN_MARK = "∙"   # U+2219 BULLET OPERATOR
 #  토스 모드 목록에서 제외) 붙을 자리가 사라졌다. 묵은 값은 표시로 덮는 것이 아니라 빼는 게
 #  이 프로젝트의 선택이다 — 표시자만 남기면 다시 붙일 이유부터 찾게 된다.
 
-# 아시아 지수의 KST 장 시간. 현지 시각대가 KST와 0~1시간 차(도쿄 UTC+9, 대만·홍콩·상해
-#  UTC+8)라 장이 KST 낮 안에 들어온다 — 자정을 넘지 않으므로 KST 날짜·요일로 판정해도
-#  어긋나지 않는다. (점심 휴장은 표기 목적상 무시한다)
+# 아시아 지수의 KST 장 시간(구간 목록, 양끝 포함). 현지 시각대가 KST와 0~1시간 차(도쿄 UTC+9,
+#  대만·홍콩·상해 UTC+8)라 장이 KST 낮 안에 들어온다 — 자정을 넘지 않으므로 KST 날짜·요일로
+#  판정해도 어긋나지 않는다.
+#  [2026-12-09] 점심 휴장을 넣고 도쿄 마감을 15:30 으로 고쳤다(도쿄증권거래소 2024-11 연장).
+#   종전에는 점심 휴장 동안에도 점이 켜졌고, 닛케이는 마지막 30분에 점이 꺼졌다. 5분봉 실측과 일치한다.
 ASIA_SESSION_KST = {
-    "Japan - 닛케이":    (900, 1500),   # 도쿄 09:00~15:00
-    "Taiwan - 대만가권": (1000, 1430),  # 타이베이 09:00~13:30
-    "Hong Kong - 항셍":  (1030, 1700),  # 홍콩 09:30~16:00
-    "China - 상해종합":  (1030, 1600),  # 상하이 09:30~15:00
+    "Japan - 닛케이":    ((900, 1130), (1230, 1530)),   # 도쿄 09:00~11:30 · 12:30~15:30
+    "Taiwan - 대만가권": ((1000, 1430),),               # 타이베이 09:00~13:30
+    "Hong Kong - 항셍":  ((1030, 1300), (1400, 1710)),  # 홍콩 09:30~12:00 · 13:00~16:10(종가 단일가)
+    "China - 상해종합":  ((1030, 1230), (1400, 1600)),  # 상하이 09:30~11:30 · 13:00~15:00
 }
 ASIA_INDICES = list(ASIA_SESSION_KST)
+# 홍콩은 12-24·12-31 이 오전장만 연다(평일일 때). 음력 설 전날 반일장은 달력이 없어 넣지 않았다.
+HK_HALF_DAY_KST = ((1030, 1300),)
+
+# 유럽 12-24·12-31 단축 마감(현지 HHMM). Xetra(DAX·STOXX)는 두 날 모두 쉬어 휴장 달력이 맡는다.
+#  파리는 휴장 달력을 Xetra 것으로 빌려 쓰므로, 두 날에는 달력을 보지 않고 이 마감으로 판정한다.
+EU_HALF_DAY_CLOSE = {"UK - FTSE 100": 1230, "France - CAC 40": 1405}
 
 # 지수 → 휴장 판정에 쓸 거래소 달력(api.EXCHANGE_CALENDARS). 공휴일이 아니라 '거래소가
 #  쉬는 날'을 봐야 한다 — 요일·시각만 보면 골든위크·춘절·뱅크홀리데이에도 개장으로 뜬다.
@@ -213,20 +244,26 @@ def is_market_open_for_index(name):
     
     if name == "코스피200선물":
         # [Fix] 휴장 판정은 '오늘'이 아니라 그 세션이 속한 거래일로 해야 한다.
-        #  야간(CM)장은 18:00에 열려 익일 05:00에 닫히므로 00:00~05:00 구간의 거래일은
+        #  야간(CM)장은 18:00에 열려 익일 06:00에 닫히므로 00:00~06:00 구간의 거래일은
         #  '전날'이다. 오늘(KST) 날짜로 보면 판정이 통째로 뒤집혔다 — 토요일 새벽(=금요일
         #  야간장, 개장 중)은 주말이라 닫힘으로, 월요일 새벽(세션 없음)은 평일이라 열림으로.
-        if 845 <= t <= 1545 or t >= 1800:
+        #  [2026-12-09] 야간장 마감을 05:00 → 06:00 으로 고쳤다(KRX 야간 파생시장, 이 파일의 다른
+        #   주석과 api/indices.py 가 모두 06:00). 주간장은 수능일·연초 개장일에 krx_hm 으로 1시간 민다.
+        today = kst_now.strftime("%Y%m%d")
+        day_open = int(api.krx_hm("0845", "open", day=today))
+        day_close = int(api.krx_hm("1545", "close", day=today))
+        if day_open <= t <= day_close or t >= 1800:
             return not api.is_holiday_on(kst_now.strftime("%Y%m%d"))
-        if t <= 500:
+        if t < 600:
             return not api.is_holiday_on((kst_now - timedelta(days=1)).strftime("%Y%m%d"))
         return False
 
     if name in KRX_SPOT_INDICES or name == KRX_GOLD_INDEX:
-        if api.is_holiday_today(): 
+        if api.is_holiday_today():
             return False
-        if 900 <= t <= 1530: return True
-        return False
+        #  [2026-12-09] 수능일(10:00~16:30)·연초 개장일(10:00 개장)은 krx_hm 으로 그 날 시각을 읽는다.
+        today = kst_now.strftime("%Y%m%d")
+        return int(api.krx_hm("0900", "open", day=today)) <= t <= int(api.krx_hm("1530", "close", day=today))
 
     if name in US_REGULAR_INDICES:
         # [Fix] 휴장 판정은 '미국 동부 날짜'로 한다. 미국 정규장은 KST 22:30~익일 05:00이라
@@ -236,20 +273,24 @@ def is_market_open_for_index(name):
         if api.is_us_holiday_on(et_now.strftime("%Y%m%d")):
             return False
         et_t = et_now.hour * 100 + et_now.minute
+        early = api.us_early_close_day(et_now)
+        if name == "VIX (변동성)":
+            open_t, close_t = VIX_SESSION_ET
+            return open_t <= et_t < (VIX_EARLY_CLOSE_HM if early else close_t)
         #  [2026-12-07] 반일장(추수감사절 다음 날 등)은 13:00 에 닫힌다 — 종목 표 세션 표기와 같은 판정.
-        close_t = int(api.US_EARLY_CLOSE_HM) if api.us_early_close_day(et_now) else 1600
+        close_t = int(api.US_EARLY_CLOSE_HM) if early else 1600
         return 930 <= et_t < close_t
 
     if name in US_FUTURES_INDICES:
-        if name in FUTURES_NAMES and _cme_daily_break_now():
-            return False
-        return not _us_futures_closed_now()
+        return _et_weekly_session_open(ET_WEEKLY_SESSIONS[name], api.now_us_eastern())
 
     if name in ASIA_SESSION_KST:
         if wd >= 5 or api.is_exchange_holiday(kst_now, INDEX_EXCHANGE[name]):
             return False
-        open_t, close_t = ASIA_SESSION_KST[name]
-        return open_t <= t <= close_t
+        windows = ASIA_SESSION_KST[name]
+        if name == "Hong Kong - 항셍" and (kst_now.month, kst_now.day) in ((12, 24), (12, 31)):
+            windows = HK_HALF_DAY_KST
+        return any(s <= t <= e for s, e in windows)
 
     if name in EU_INDICES:
         # [Fix] 유럽 정규장은 KST 16:00~익일 00:30(서머타임 기준)이라 자정을 넘긴다 —
@@ -259,9 +300,13 @@ def is_market_open_for_index(name):
         #  → 현지 시각·현지 요일로 판정한다(런던 08:00~16:30 / 중부유럽 09:00~17:30).
         is_london = (name == "UK - FTSE 100")
         eu_now = api.now_europe_london() if is_london else api.now_europe_central()
-        if eu_now.weekday() >= 5 or api.is_exchange_holiday(eu_now, INDEX_EXCHANGE[name]):
+        if eu_now.weekday() >= 5:
             return False
         eu_t = eu_now.hour * 100 + eu_now.minute
+        if name in EU_HALF_DAY_CLOSE and (eu_now.month, eu_now.day) in ((12, 24), (12, 31)):
+            return (800 if is_london else 900) <= eu_t < EU_HALF_DAY_CLOSE[name]
+        if api.is_exchange_holiday(eu_now, INDEX_EXCHANGE[name]):
+            return False
         return (800 <= eu_t < 1630) if is_london else (900 <= eu_t < 1730)
         
     return False

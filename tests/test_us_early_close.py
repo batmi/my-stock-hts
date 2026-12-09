@@ -10,7 +10,8 @@
  ② 반일장 us_session_phase: ~13:00 regular, 13:00~17:00 after, 17:00~20:00 closed(라벨 '장 마감(반일장)').
  ③ 반일장 휴장 기준선(_us_close_passed_at)은 17:00 ET — 20:00 까지 기다리지 않는다.
  ④ 지수 표: 미국 지수는 반일장 13:00 에 닫히고, CME 선물·원자재는 월~목 17시대에 닫힌다.
-    미국채 금리·달러인덱스·환율(CME 선물 아님)은 매일 휴식의 대상이 아니다.
+    미국채 금리·달러인덱스·환율은 CME 시간표가 아니라 각자의 실측 시간표를 따른다
+    (2026-12-09, test_index_open_mark.py).
 """
 from datetime import date, datetime
 
@@ -112,8 +113,9 @@ def test_미국_지수_개장_점은_반일장_13시에_꺼진다(monkeypatch, e
     ("금", datetime(2026, 12, 11, 17, 30), False),                # 금 17시 이후는 주말 판정
     ("금", datetime(2026, 12, 13, 17, 30), False),                # 일 18시 전 — 주말
     ("금", datetime(2026, 12, 13, 18, 30), True),
-    ("미국채 10년물 금리", datetime(2026, 12, 8, 17, 30), True),  # CME 선물 아님
-    ("달러환율", datetime(2026, 12, 8, 17, 30), True),
+    ("미국채 10년물 금리", datetime(2026, 12, 8, 17, 25), True),  # 현물 휴식은 17:30 부터(2026-12-09 실측)
+    ("미국채 10년물 금리", datetime(2026, 12, 8, 17, 30), False),
+    ("달러환율", datetime(2026, 12, 8, 17, 30), True),           # 매일 휴식 없음
 ])
 def test_CME_선물_개장_점은_매일_휴식에_꺼진다(monkeypatch, name, et, expected):
     _at(monkeypatch, et)
