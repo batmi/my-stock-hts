@@ -214,3 +214,64 @@ def test_detail_price_uses_day_market_code_and_caches_regular():
     assert out['last'] == "948.55"   # 52주 위치가 라이브 가격으로 계산되도록
     for call in mock_save.call_args_list:
         assert call.args[1] in ("NAS", "NYS", "AMS")
+
+
+# ==========================================================
+# 주간 체결 없음(기준가·거래량 0) 응답은 쓰지 않는다 — 2026-12-11 실측
+# ==========================================================
+#  주간 코드는 체결이 없는 종목에 빈 응답이 아니라 last=base·tvol 0 을 준다(SOXL BAA 30.56,
+#  같은 시각 AMS 29.31 −4.09%·거래량 845만). last>0 만 보면 등락이 0% 로 굳는다.
+
+def _soxl_call_api(calls):
+    def fake(url, *a, **kw):
+        excd = kw.get('params', {}).get('EXCD')
+        calls.append(excd)
+        if excd == "BAA":
+            return {'rt_cd': '0', 'output': {'last': '30.5600', 'base': '30.5600', 'rate': '0.00',
+                                             'tvol': '0', 'h52p': '301.8022'}}
+        return {'rt_cd': '0', 'output': {'last': '29.3100', 'base': '30.5600', 'rate': '-4.09',
+                                         'tvol': '8457765', 'h52p': '301.8022'}}
+    return fake
+
+
+def test_current_price_skips_day_code_with_no_trades():
+    config.session.is_toss = False
+    calls = []
+    with patch('api.us_day_market_session', return_value="20261211"), \
+         patch('api.call_api', side_effect=_soxl_call_api(calls)), \
+         patch.dict(config.session.exchange_cache, {"SOXL": "AMS"}, clear=False), \
+         patch.object(config.session, 'update_cache_and_save'), \
+         patch('api._get_micro_cache', return_value=None), \
+         patch('api._set_micro_cache'):
+        res = api.get_current_price_data("SOXL", is_overseas=True)
+
+    assert calls[0] == "BAA", "주간 코드를 먼저 묻는 순서는 그대로"
+    assert float(res['output']['last']) == 29.31
+    assert float(res['output']['rate']) == -4.09
+
+
+def test_detail_price_skips_day_code_with_no_trades():
+    config.session.is_toss = False
+    calls = []
+    with patch('api.us_day_market_session', return_value="20261211"), \
+         patch('api.call_api', side_effect=_soxl_call_api(calls)), \
+         patch.object(config.session, 'update_cache_and_save'), \
+         patch('api._get_micro_cache', return_value=None), \
+         patch('api._set_micro_cache'):
+        out = api.fetch_overseas_detail_price("SOXL", "AMS")
+
+    assert calls[0] == "BAA"
+    assert out['last'] == "29.3100"
+
+
+@pytest.mark.parametrize("excd, output, expect", [
+    ("BAA", {'tvol': '0'}, True),
+    ("BAQ", {'tvol': '0.0'}, True),
+    ("BAQ", {'tvol': '810949'}, False),
+    ("BAQ", {'tvol': ''}, False),          # 모름은 막지 않는다
+    ("BAQ", {}, False),
+    ("BAQ", None, False),
+    ("NAS", {'tvol': '0'}, False),         # 정규 코드는 대상 아님(정규장 개장 직후 0 일 수 있다)
+])
+def test_us_day_quote_no_trades(excd, output, expect):
+    assert api.us_day_quote_no_trades(excd, output) is expect

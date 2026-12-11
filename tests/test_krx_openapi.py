@@ -620,3 +620,26 @@ def test_bounded_map_keeps_order_and_stops_submitting_on_error():
         with pytest.raises(RuntimeError):
             next(gen)
     assert max(seen) < 10, "실패 뒤에도 나머지를 다 제출했다"
+
+
+def test_top_by_value_reads_both_markets_by_trading_value(store, monkeypatch):
+    """6-9 후보 보강용 — 그날 코스피·코스닥 거래대금 상위 n 씩, ETF 는 빼고, 한 시장이라도 없으면 모름."""
+    ensured = []
+    monkeypatch.setattr(oa, "ensure", lambda apis, s, e, **k: ensured.append((tuple(apis), s, e, k)) or (0, 0))
+    with oa._connect() as conn:
+        conn.executemany(
+            "INSERT INTO stock_daily (bas_dd, code, market, name, close, value) VALUES (?,?,?,?,?,?)",
+            [("20261210", "005930", "KOSPI", "삼성전자", 1, 900), ("20261210", "000660", "KOSPI", "SK하이닉스", 1, 950),
+             ("20261210", "079550", "KOSPI", "LIG", 1, 100), ("20261210", "247540", "KOSDAQ GLOBAL", "에코프로비엠", 1, 300),
+             ("20261210", "196170", "KOSDAQ", "알테오젠", 1, 200), ("20261210", "069500", "ETF", "KODEX 200", 1, 99999),
+             ("20261211", "005930", "KOSPI", "삼성전자", 1, 1)])
+    assert oa.top_by_value("20261210", 2) == [("000660", "SK하이닉스"), ("005930", "삼성전자"),
+                                             ("247540", "에코프로비엠"), ("196170", "알테오젠")]
+    assert ensured[0][:3] == (("stk_bydd_trd", "ksq_bydd_trd"), "20261210", "20261210"), "그날 두 시장만 채운다"
+    assert ensured[0][3]["max_calls"] == 2 and ensured[0][3]["lock_timeout"] == 5
+    assert oa.top_by_value("20261211", 2) is None, "코스닥 행이 없으면 반쪽 목록을 주지 않는다"
+
+
+def test_top_by_value_without_key_is_unknown(store, monkeypatch):
+    monkeypatch.delenv(oa.ENV_KEY, raising=False)
+    assert oa.top_by_value("20261210", 50) is None

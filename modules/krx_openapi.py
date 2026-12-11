@@ -740,6 +740,34 @@ def stock_close(code, bas_dd):
     return close if close > 0 else None
 
 
+def top_by_value(bas_dd, n, max_calls=2, lock_timeout=5):
+    """그날 코스피·코스닥 거래대금 상위 n 종목씩 [(코드, 이름)](ETF·ETN·코넥스 제외). 모르면 None.
+
+    저장소에 없으면 그날 두 시장 일별매매정보만 받아 채운다(최대 2콜, 다른 적재가 잠금을 쥐고 있으면
+    lock_timeout 초만 기다린다). 두 시장 중 하나라도 행이 없으면 None — 반쪽 목록은 '전부'인 척한다.
+    """
+    if not is_configured() or n <= 0 or not bas_dd:
+        return None
+    apis = ["stk_bydd_trd", "ksq_bydd_trd"]
+    try:
+        ensure(apis, bas_dd, bas_dd, max_calls=max_calls, lock_timeout=lock_timeout)
+    except Exception as e:      # noqa: BLE001 - 적재 실패여도 이미 실린 분은 읽는다
+        logger.debug(f"[KRX-OA] 거래대금 상위 적재 실패({bas_dd}): {e}")
+    out = []
+    try:
+        with _DB_LOCK, _connect() as conn:
+            for market in ("KOSPI", "KOSDAQ%"):
+                rows = conn.execute("SELECT code, name FROM stock_daily WHERE bas_dd=? AND market LIKE ? "
+                                    "ORDER BY value DESC LIMIT ?", (str(bas_dd), market, int(n))).fetchall()
+                if not rows:
+                    return None
+                out += [(str(c).strip(), str(nm or "").strip()) for c, nm in rows]
+    except Exception as e:      # noqa: BLE001 - 저장소 문제는 '모름'
+        logger.debug(f"[KRX-OA] 거래대금 상위 조회 실패({bas_dd}): {e}")
+        return None
+    return out
+
+
 def last_data_dd(api_ids, start_dd, end_dd):
     """[start, end] 안에서 저장소에 **행이 실제로 실린** 마지막 날. 하나도 없으면 None.
 

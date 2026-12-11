@@ -134,6 +134,8 @@ def get_current_price_data(code, is_overseas, include_nxt=True, cache_ttl=3.0, f
             params = {"AUTH": "", "EXCD": excd, "SYMB": code}
             data = _api().call_api(constants.API_URLS["OVERSEAS"]["QUOTATIONS"]["PRICE"], "overseas", "quotations", "price", params=params, timeout=3)
             if data.get('rt_cd') == '0':
+                if _api().us_day_quote_no_trades(excd, data.get('output')):
+                    continue   # 주간 체결 없음 = 기준가 응답 → 정규 코드의 야간 세션가로
                 if float(data.get('output', {}).get('last', 0) or 0) > 0:
                     # [주간거래] 캐시·stock.json에는 항상 '정규장' 코드를 저장한다.
                     #  주간 코드(BAQ 등)가 저장되면 정규장 시간대 조회와 주문 경로가 깨진다.
@@ -723,6 +725,8 @@ def fetch_overseas_detail_price(code, excd):
         data = _api().call_api(constants.API_URLS["OVERSEAS"]["QUOTATIONS"]["DETAIL"], "overseas", "quotations", "detail", params=params, timeout=3)
         if data.get('rt_cd') == '0':
             output = data.get('output', {})
+            if _api().us_day_quote_no_trades(target_excd, output):
+                continue   # 주간 체결 없음 = last 가 기준가 → 정규 코드로
             if _api().safe_float(output.get('h52p'), default=0.0) > 0:
                 # [주간거래] 캐시·stock.json에는 항상 '정규장' 코드를 저장한다(주간 코드가 박히면
                 #  정규장 시간대 조회·주문 경로가 깨진다). update_cache_and_save는 파일에 영속된다.

@@ -14,6 +14,10 @@
    여섯 순위 모두 상위 15 중 14~15개가 맞고 1~5위는 순서까지 같았다(후보 약 190종목, 조회 약 15초).
    종목별 조회는 '당일 데이터는 장 종료 후 제공'(한투 문서)이고 KRX 확정은 18시경이라, 거래일 18시 전에는
    직전 거래일 행을 쓴다(_SETTLED_HOUR — 장 종료 직후 언제 채워지는지는 아직 재 보지 않았다).
+   [2026-12-11] 그 시간에는 '오늘' 후보를 '직전 거래일' 확정치로 매기게 되어 직전 거래일의 큰 종목을 놓쳤다
+   (실측: 12-10 개인 순매수 1위·외국인 순매수 3·4위 누락, 상위 15 겹침 11~14). 그래서 직전 거래일 KRX 거래대금
+   상위 50×2(_PREV_TOP_N)를 후보에 더한다 — 같은 실측에서 상위 15 겹침이 다섯 순위 15/15·외국인 순매도 13/15, 1~5위 순서는 여섯 순위 모두 동일
+   (+30×2 는 11~14 로 부족, +100×2 는 여섯 모두 15/15 — 표본 하루라 tools/kis_rank_probe.py recall 로 더 재고 정한다).
  · 업종 = 한투 업종 일봉(FHKUP03500100)을 업종마다 한 번(한 번에 50행이라 3개월만 두 번). 업종 목록과
    구성 종목은 한투 종목 마스터의 지수업종 대·중분류(소분류는 전부 비어 있다) = KRX 업종지수 분류다.
    업종 구분별 전체시세(FHPUP02140000)는 코스닥에서 호출마다 다른 100행이 섞여 와 쓰지 않는다.
@@ -33,6 +37,7 @@ from rich.table import Table
 import api
 import config
 from core import constants
+from modules import krx_openapi
 from modules.manage.toss_rankings import (_dict_rows, _label, _mark, _my_codes, _num, _progress, _rate, _won,
                                           print_investor_table)
 
@@ -42,6 +47,7 @@ _FI_URL = "/uapi/domestic-stock/v1/quotations/foreign-institution-total"
 _VR_URL = "/uapi/domestic-stock/v1/quotations/volume-rank"
 _MARKETS = ("0001", "1001")            # 코스피 · 코스닥
 _SETTLED_HOUR = 18                     # 이 시각부터 오늘 종목별 투자자 행을 확정으로 본다
+_PREV_TOP_N = 50                       # 직전 거래일 행을 쓸 때 더하는 그날 거래대금 상위(시장마다, KRX)
 #  가집계: (FID_ETC_CLS_CODE, 금액 필드, 첫 입력 + 10분 — 그 전에는 오늘 입력이 없을 수 있다, 입력 시각)
 _ESTIMATE = {"frgn": ("1", "frgn_ntby_tr_pbmn", (9, 40), "09:30·11:20·13:20·14:30"),
              "orgn": ("2", "orgn_ntby_tr_pbmn", (10, 10), "10:00·11:20·13:20·14:30")}
@@ -169,6 +175,10 @@ def show_investor_rankings(count=15, now=None):
                 est[(fld, sort)] = _estimate(etc, field, sort)
                 progress.advance(task)
         vr, vr_failed = _trading_value_top()
+        #  직전 거래일 행으로 매길 때는 그날의 큰 종목도 후보에 넣는다(오늘 후보만으로는 그날 상위를 놓친다).
+        prev_top = None
+        if skip_today:
+            prev_top = krx_openapi.top_by_value(api.last_trading_day(now - timedelta(days=1)), _PREV_TOP_N)
         progress.advance(task)
 
         names, candidates = {}, []
@@ -176,7 +186,7 @@ def show_investor_rankings(count=15, now=None):
             for code, _, name in lst or []:
                 names.setdefault(code, name)
                 candidates.append(code)
-        for code, name in vr:
+        for code, name in vr + (prev_top or []):
             names.setdefault(code, name)
             candidates.append(code)
         candidates = list(dict.fromkeys(candidates))
@@ -219,6 +229,9 @@ def show_investor_rankings(count=15, now=None):
         config.console.print(f"[yellow]{failed}종목은 투자자 확정치를 받지 못해 순위에서 빠졌습니다.[/yellow]")
     if vr_failed:
         config.console.print(f"[yellow]거래대금 상위를 {vr_failed}개 시장에서 받지 못해 후보가 줄었습니다.[/yellow]")
+    if skip_today and prev_top is None:
+        config.console.print("[yellow]직전 거래일 거래대금 상위(KRX)를 받지 못해 후보가 줄었습니다 — "
+                             "확정 표가 그날 상위 종목을 놓칠 수 있습니다.[/yellow]")
     return True
 
 

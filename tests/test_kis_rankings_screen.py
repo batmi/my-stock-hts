@@ -92,11 +92,19 @@ def _render(fn, *a, **k):
     return ok, con.export_text()
 
 
-def _investors(now, fake, inv=None, holiday=False):
+def _investors(now, fake, inv=None, holiday=False, prev_top=(), prev_calls=None):
+    """prev_top: 직전 거래일 KRX 거래대금 상위 [(코드, 이름)] — None 이면 '받지 못함'. 기본은 빈 목록(보강 없음)."""
     inv = INV if inv is None else inv
+
+    def fake_top(dd, n):
+        if prev_calls is not None:
+            prev_calls.append((dd, n))
+        return None if prev_top is None else list(prev_top)
+
     with patch.object(api, "call_api", fake), \
          patch.object(api, "get_investor_trend", lambda c: inv.get(c)), \
-         patch.object(api, "is_holiday_on", lambda d: holiday):
+         patch.object(api, "is_holiday_on", lambda d: holiday), \
+         patch.object(KR.krx_openapi, "top_by_value", fake_top):
         return _render(KR.show_investor_rankings, now=now)
 
 
@@ -179,6 +187,35 @@ def test_확정치를_못_받은_종목은_빠졌다고_말한다():
     _, text = _investors(MON_1900, fake, inv=inv)
     assert "1종목은 투자자 확정치를 받지 못해 순위에서 빠졌습니다" in text
     assert "후보 5종목 안의 순위" in text
+
+
+def test_18시_전에는_직전_거래일_거래대금_상위를_후보에_더한다():
+    """[2026-12-11 실측] 오늘 후보만으로 직전 거래일 확정치를 매기면 그날 개인 순매수 1위를 놓쳤다."""
+    fake, _ = _call_api()
+    inv = dict(INV, **{"079550": [_inv("20261207", prsn=1), _inv("20261204", prsn=900000)]})
+    calls = []
+    _, text = _investors(MON_1030, fake, inv=inv, prev_top=[("079550", "LIG디펜스앤에어로스페이스")],
+                         prev_calls=calls)
+    assert calls == [("20261204", KR._PREV_TOP_N)], "직전 거래일(월요일이면 금요일)로 묻는다"
+    assert "개인 · 12-04 확정 (후보 7종목 안의 순위)" in text
+    assert "LIG디펜스앤에어로스페이스" in _line(text, "9,000.0억"), "직전 거래일 개인 순매수 1위가 1위로 잡힌다"
+
+
+def test_직전_거래일_상위를_못_받으면_후보가_줄었다고_말한다():
+    fake, _ = _call_api()
+    _, text = _investors(MON_1030, fake, prev_top=None)
+    assert "직전 거래일 거래대금 상위(KRX)를 받지 못해 후보가 줄었습니다" in text
+    assert "개인 · 12-04 확정 (후보 6종목 안의 순위)" in text
+
+
+def test_18시_이후와_휴장일에는_직전_거래일_상위를_묻지_않는다():
+    fake, _ = _call_api()
+    calls = []
+    _, text = _investors(MON_1900, fake, prev_top=None, prev_calls=calls)
+    assert calls == [] and "KRX)를 받지 못해" not in text, "오늘 확정치를 쓸 때는 오늘 후보가 맞는 후보다"
+    inv = {c: rows[1:] for c, rows in INV.items()}
+    _investors(datetime(2026, 12, 5, 11, 0), fake, inv=inv, holiday=True, prev_calls=calls)
+    assert calls == [], "휴장일 후보(마지막 거래일 목록)와 확정치는 같은 날이다"
 
 
 def test_http_계층이_돌려준_초당_한도는_쉬었다가_다시_묻는다():

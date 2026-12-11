@@ -39,6 +39,24 @@ US_DAY_MARKET_EXCD = {"NAS": "BAQ", "NASD": "BAQ",
 # 주간거래 코드는 exchange_cache/stock.json에 저장하면 안 되므로(정규장 조회가 깨진다) 역매핑을 둔다.
 US_REGULAR_EXCD = {"BAQ": "NAS", "BAY": "NYS", "BAA": "AMS"}
 
+
+def us_day_quote_no_trades(excd, output):
+    """주간 코드(BAQ/BAY/BAA) 응답이 '체결 없음'인가 — 그러면 그 값을 쓰지 말고 다음 후보로 간다.
+
+    [2026-12-11 실측, KST 16시 · ET 02시] 주간 코드는 그 종목에 주간 체결이 없으면 빈 응답이 아니라
+     **기준가(last=base)와 거래량 0** 을 준다. SOXL·SOXS 가 그랬고, 같은 시각 정규 코드(AMS)는 야간 세션
+     실시간가(SOXL −3.9%·SOXS +4.6%, 거래량 수백만 주)를 줬다. last>0 만 보고 채택하면 등락이 0% 로 굳는다.
+     현재가(HHDFS00000300)·상세(HHDFS76200200) 두 TR 모두 같다. 체결이 있는 17종목은 두 코드 차이 ±0.07%.
+    거래량 필드가 없거나 숫자가 아니면 '모름'이라 막지 않는다 — 명시적인 0 일 때만 버린다.
+    """
+    if excd not in US_REGULAR_EXCD:
+        return False
+    tvol = str((output or {}).get("tvol", "")).strip()
+    try:
+        return tvol != "" and float(tvol) == 0
+    except ValueError:
+        return False
+
 # [추가] 미국 거래소 코드 정규화 — 시세(quotations) 조회용 표준 코드는 NAS/NYS/AMS 3종이다.
 #  NASD/NYSE/AMEX는 주문·잔고 API에서 쓰는 '같은 거래소의 다른 표기'이고(위 US_DAY_MARKET_EXCD가
 #  두 표기를 같은 주간코드로 매핑한다), BAQ/BAY/BAA는 그 거래소의 주간거래 코드다.
