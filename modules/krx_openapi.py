@@ -277,6 +277,7 @@ def _seconds_until_midnight():
 
 TRANSIENT_RETRIES = 2          # 빈 본문·네트워크 오류·5xx 는 잠깐의 것이라 몇 번 더 묻는다
 TRANSIENT_RETRY_WAIT_SEC = 1.5
+NO_RESPONSE_COOLDOWN_SEC = 600   # 타임아웃(서버 응답 없음) 뒤 호출을 멈추는 시간 — _call_once 주석
 
 
 def _call(api_id, bas_dd):
@@ -314,6 +315,13 @@ def _call_once(api_id, bas_dd):
     try:
         resp = requests.get(url, params={"basDd": str(bas_dd)},
                             headers={"AUTH_KEY": key, "User-Agent": "my-stock-hts"}, timeout=30)
+    except requests.exceptions.Timeout as e:
+        #  [2026-12-12] 타임아웃은 '잠깐의 것'이 아니라 서버가 응답하지 않는 것이다(평소 응답은 2초 남짓).
+        #   토요일 13시 KRX 서버 두 곳이 TLS 연결만 받고 응답을 안 줘, 기동 지수 예열이 30초×3회씩
+        #   두 번 — 3분 넘게 메인 스레드가 멈췄다. 재시도 없이 쿨다운을 걸어, 그동안은 401·429 때처럼
+        #   받아 둔 확정분만 쓴다. 연결 끊김·빈 본문 같은 다른 일시 오류는 아래에서 종전대로 재시도한다.
+        _disable(NO_RESPONSE_COOLDOWN_SEC, f"서버 응답 없음({api_id} {bas_dd}: {e})")
+        raise OpenAPIError(f"응답 없음 {api_id} {bas_dd}: {e}") from e
     except Exception as e:      # noqa: BLE001 - 네트워크 실패는 한 종류로 올린다
         raise OpenAPIError(f"요청 실패 {api_id} {bas_dd}: {e}", transient=True) from e
     if resp.status_code == 429:

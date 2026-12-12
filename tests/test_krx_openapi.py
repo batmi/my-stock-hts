@@ -4,7 +4,7 @@
 옮겼다. 조회 단위가 '기준일 하루 × 전 종목'이라 날짜별 스냅샷을 SQLite 에 누적한다.
 """
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import time
 
@@ -76,8 +76,11 @@ def store(tmp_path, monkeypatch):
                      "KIND_STKCERT_TP_NM": "보통주", "PARVAL": "100", "LIST_SHRS": "1000"}]
         return []
 
-    with patch.object(oa, "_call", side_effect=fake_call):
-        yield calls
+    #  monkeypatch 로 건다 — 테스트가 그 위에 monkeypatch 로 한 번 더 바꾸면 되돌리기가 한 스택(LIFO)에서
+    #   이뤄져야 진짜 _call 로 돌아온다. patch.object 와 섞으면 patch 가 먼저 진짜를 되돌린 뒤
+    #   monkeypatch 가 가짜를 다시 덮어써, 파일 뒤쪽 테스트에 가짜 _call 이 남았다(2026-12-12).
+    monkeypatch.setattr(oa, "_call", MagicMock(side_effect=fake_call))
+    yield calls
 
 
 # ── 날짜 규약 ────────────────────────────────────────────
@@ -643,3 +646,46 @@ def test_top_by_value_reads_both_markets_by_trading_value(store, monkeypatch):
 def test_top_by_value_without_key_is_unknown(store, monkeypatch):
     monkeypatch.delenv(oa.ENV_KEY, raising=False)
     assert oa.top_by_value("20261210", 50) is None
+
+
+def test_a_timeout_cools_down_instead_of_retrying(tmp_path, monkeypatch):
+    """[2026-12-12] 서버가 TLS 연결만 받고 응답을 안 주면 30초×3회씩 기다려 기동이 3분 넘게 멈췄다.
+    타임아웃은 재시도하지 않고 쿨다운을 건다 — 다음 호출은 네트워크를 타지 않는다. 연결 끊김은 종전대로 재시도."""
+    import requests
+    monkeypatch.setattr(config, "KRX_OPENAPI_DB_PATH", str(tmp_path / "oa.db"), raising=False)
+    monkeypatch.setenv(oa.ENV_KEY, "TESTKEY")
+    monkeypatch.setattr(oa, "_throttle", lambda: None)
+    monkeypatch.setattr(oa, "TRANSIENT_RETRY_WAIT_SEC", 0.0)
+    oa._DISABLED_UNTIL[0] = 0.0
+    calls = []
+
+    def timeout(*a, **k):
+        calls.append(1)
+        raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=30)")
+
+    monkeypatch.setattr(requests, "get", timeout)
+    try:
+        with pytest.raises(oa.OpenAPIError) as ei:
+            oa._call("kospi_dd_trd", "20261211")
+        assert not ei.value.transient and len(calls) == 1, "타임아웃은 다시 묻지 않는다"
+        assert oa._DISABLED_UNTIL[0] - time.time() > oa.NO_RESPONSE_COOLDOWN_SEC - 5
+        assert not oa.is_available() and "서버 응답 없음" in oa._DISABLED_REASON[0]
+
+        with pytest.raises(oa.OpenAPIError, match="쿨다운 중"):
+            oa._call("kosdaq_dd_trd", "20261211")
+        assert len(calls) == 1, "쿨다운 동안은 네트워크를 타지 않는다"
+
+        oa._DISABLED_UNTIL[0] = 0.0
+        calls.clear()
+
+        def reset(*a, **k):
+            calls.append(1)
+            raise requests.exceptions.ConnectionError("Connection reset by peer")
+
+        monkeypatch.setattr(requests, "get", reset)
+        with pytest.raises(oa.OpenAPIError) as ei:
+            oa._call("kospi_dd_trd", "20261211")
+        assert ei.value.transient and len(calls) == oa.TRANSIENT_RETRIES + 1
+        assert oa.is_available(), "연결 끊김은 쿨다운을 걸지 않는다"
+    finally:
+        oa._DISABLED_UNTIL[0] = 0.0
