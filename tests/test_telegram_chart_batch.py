@@ -175,3 +175,18 @@ def test_그룹이_없거나_파일을_못_읽으면_그리지_않는다(cmd, gr
     replies, g, p = _run(cmd, ["batch"], groups)
     assert not g.called and not p.called
     assert len(replies) == 1 and text in replies[0]
+
+
+def test_그룹_뒤에서부터_그려_맨_앞_종목이_맨_마지막에_그려진다(cmd, tmp_path):
+    """[2026-12-13] 메뉴 3-7-9 와 같은 순서 — 가장 나중에 담은 종목부터 그린다. 실패 요약은 그룹 순서."""
+    group = A + [{"code": "NVDA", "name": "엔비디아", "ovs": True}]
+    ok = _png(tmp_path)
+
+    def gen(code, name, ovs, **k):
+        if code != "005930":
+            raise RuntimeError(f"boom-{code}")
+        return ok(code, name, ovs, **k)
+
+    replies, g, _ = _run(cmd, ["batch"], {"A": group}, gen=gen)
+    assert [c.args[0] for c in g.call_args_list] == ["NVDA", "AAPL", "005930"]
+    assert replies[-1].splitlines()[-2:] == ["• 애플(AAPL): 오류: boom-AAPL", "• 엔비디아(NVDA): 오류: boom-NVDA"]

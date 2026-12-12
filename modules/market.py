@@ -1461,7 +1461,12 @@ def _show_market_indices_core(target_indices=None):
                                 # [최적화] 분봉(5m) bulk 다운로드 제거. 평상시 fast_info가 성공하면 분봉은 쓰이지 않으므로,
                                 # 일봉(1y)만 받고 분봉은 fast_info 실패(지연) 종목에 한해 워커에서 단건 지연조회한다.
                                 # threads=True: 그룹 내 티커들을 yfinance 내부에서 병렬 수신(순차 N왕복 → 동시, 데이터 동일)
-                                d = api.fetch_yfinance_data(tickers_str, period="1y", interval="1d", group_by='ticker', threads=True)
+                                #  [2026-12-13] auto_adjust=False — 표의 MSCI 대용 ETF(URTH·EEM·ACWI)는 배당을 주는데,
+                                #   기본값(수정주가)이면 일봉 고가·종가가 배당만큼 낮다. 현재가·전일가·52주 고가(fast_info·
+                                #   TV)는 비수정이라, fast_info 가 실패해 일봉으로 대신할 때 52주 고점과 배당락 날 전일가가
+                                #   섞였다. 지수·선물·환율은 배당이 없어 값이 같다.
+                                d = api.fetch_yfinance_data(tickers_str, period="1y", interval="1d", group_by='ticker',
+                                                            threads=True, auto_adjust=False)
                                 result_container['daily'] = d
                                 #  [2026-09-17] 선물은 전일 종가를 직전 세션 마지막 분봉에서 얻는다
                                 #   (_futures_session_prev_close). 그룹에 선물이 있으면 분봉을 한 번에 받아

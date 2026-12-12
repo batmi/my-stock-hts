@@ -53,15 +53,18 @@ def skip_reason(code, period_type):
     return None
 
 
-def generate_batch_charts(targets, period_type="daily", months=6, on_progress=None):
+def generate_batch_charts(targets, period_type="daily", months=6, on_progress=None, from_back=False):
     """targets([{code, name, ovs}]) 를 순서대로 그린다. 종목별 결과 리스트를 돌려준다.
 
     결과 항목: {code, name, ovs, status(ok/skip/fail/cancel), path, reason}
-    on_progress(i, target) 는 i번째 종목을 그리기 직전에 불린다(건너뜀 포함).
+    on_progress(i, target) 는 i번째로 그릴 종목을 그리기 직전에 불린다(건너뜀 포함).
     Ctrl+C 를 받으면 거기서 멈추고, 이미 그린 차트는 남긴 채 나머지를 'cancel' 로 돌려준다.
+    from_back: True 면 뒤에서부터 그린다 — 가장 나중에 담은 종목이 먼저, 목록 맨 앞 종목이 맨 마지막
+      (2026-12-13 운용자 요청, 메뉴 3-7-9 와 텔레그램 /chart batch 가 켠다). 결과는 targets 순서로 돌려준다.
     """
+    order = targets[::-1] if from_back else targets
     results = []
-    for i, t in enumerate(targets):
+    for i, t in enumerate(order):
         code, name, ovs = t["code"], t["name"], t["ovs"]
         row = {"code": code, "name": name, "ovs": ovs, "status": STATUS_FAIL, "path": None, "reason": ""}
         if on_progress:
@@ -75,8 +78,8 @@ def generate_batch_charts(targets, period_type="daily", months=6, on_progress=No
             path = chart.generate_visual_chart(code, name, ovs, open_file=False, quiet=True,
                                                period_type=period_type, months=months)
         except KeyboardInterrupt:
-            logger.info(f"[chart_batch] 사용자 중단 — {i}/{len(targets)} 에서 멈춤")
-            for rest in targets[i:]:
+            logger.info(f"[chart_batch] 사용자 중단 — {i}/{len(order)} 에서 멈춤")
+            for rest in order[i:]:
                 results.append({"code": rest["code"], "name": rest["name"], "ovs": rest["ovs"],
                                 "status": STATUS_CANCEL, "path": None, "reason": "사용자 중단"})
             break
@@ -90,7 +93,7 @@ def generate_batch_charts(targets, period_type="daily", months=6, on_progress=No
         else:
             row["reason"] = "데이터 없음"
         results.append(row)
-    return results
+    return results[::-1] if from_back else results
 
 
 # ==========================================================
@@ -522,7 +525,12 @@ def _print_summary(results, period_str):
 
 
 def run_batch(basket, period_type, months):
-    """진행률을 보여주며 일괄 생성하고 결과표를 출력한다. 결과 리스트를 돌려준다."""
+    """진행률을 보여주며 일괄 생성하고 결과표를 출력한다. 결과 리스트를 돌려준다.
+
+    [2026-12-13 · 운용자 요청] 그리는 순서는 바구니의 **뒤에서부터**다 — 가장 나중에 담은 종목을 먼저,
+     그룹 맨 앞 종목을 맨 마지막에 그린다(generate_batch_charts from_back). 결과표와 돌려주는 리스트는
+     바구니 순서라 그룹 목록과 같은 순서로 보인다. 텔레그램 /chart batch 도 같은 순서다.
+    """
     period_str = PERIOD_LABEL.get(period_type, period_type)
     if period_type == "daily":
         period_str += f"({'1년' if months == 12 else '6개월'})"
@@ -536,7 +544,7 @@ def run_batch(basket, period_type, months):
             progress.update(task, completed=i,
                             description=f"[cyan]{escape(t['name'])} {period_str} 차트 생성 중...[/cyan] [dim](중단: Ctrl+C)[/dim]")
 
-        results = generate_batch_charts(basket, period_type, months, on_progress=_on_progress)
+        results = generate_batch_charts(basket, period_type, months, on_progress=_on_progress, from_back=True)
         progress.update(task, completed=len(basket))
 
     logger.info("[chart_batch] 일괄 생성 종료: " + ", ".join(

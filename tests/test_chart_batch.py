@@ -440,3 +440,27 @@ def test_load_group_keeps_blocked_index_in_modes_that_allow_it():
         basket = []
         assert chart_batch._load_group(basket, {"A": [K200_NIGHT]}) == "A"
     assert basket == [K200_NIGHT]
+
+
+def test_run_batch_draws_from_the_back_and_reports_in_basket_order(no_skip, tmp_path):
+    """[2026-12-13] 3-7-9 는 가장 나중에 담은 종목부터 그려, 바구니(그룹) 맨 앞 종목이 맨 마지막에 그려진다.
+    결과표·반환값은 바구니 순서. 중단(Ctrl+C)되면 그리지 못한 앞쪽 종목이 '중단'으로 남는다."""
+    png = tmp_path / "a.png"
+    png.write_bytes(b"x")
+    drawn = []
+
+    def gen(code, name, ovs, **k):
+        drawn.append(code)
+        return str(png)
+
+    with patch("modules.chart.generate_visual_chart", side_effect=gen), \
+         patch.object(chart_batch, "_print_summary"):
+        res = chart_batch.run_batch(list(T), "daily", 6)
+    assert drawn == ["NVDA", "000660", "005930"]
+    assert [r["code"] for r in res] == ["005930", "000660", "NVDA"]
+
+    drawn.clear()
+    with patch("modules.chart.generate_visual_chart", side_effect=[str(png), KeyboardInterrupt]), \
+         patch.object(chart_batch, "_print_summary"):
+        res = chart_batch.run_batch(list(T), "daily", 6)
+    assert [(r["code"], r["status"]) for r in res] == [("005930", "cancel"), ("000660", "cancel"), ("NVDA", "ok")]

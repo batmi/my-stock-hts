@@ -2349,7 +2349,8 @@ class TelegramCommander:
         n = len(targets)
         self._send_reply("\n".join([f"⏳ 일괄 차트 그룹 {slot} · {n}개 {period_label} 차트 생성 중..."] + notes))
         logger.info(f"[Telegram] 일괄 차트 그룹 {slot} 시작: {n}개 · {period_type}")
-        rows = chart_batch.generate_batch_charts(targets, period_type)
+        #  [2026-12-13] 메뉴 3-7-9 와 같은 순서 — 뒤에서부터 그려 그룹 맨 앞 종목이 맨 마지막에 그려진다.
+        rows = chart_batch.generate_batch_charts(targets, period_type, from_back=True)
         made = sum(1 for r in rows if r["status"] == chart_batch.STATUS_OK)
         problems = [f"• {r['name']}({r['code']}): {r['reason'] or '실패'}"
                     for r in rows if r["status"] != chart_batch.STATUS_OK]
