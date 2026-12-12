@@ -31,6 +31,7 @@
  · 라즈베리파이는 이 DB 파일(data/krx_openapi.db)을 맥에서 복사해 와도 된다 — 내용은
    순수 확정 데이터라 기기 간 차이가 없다.
 """
+import json
 import logging
 import os
 import sqlite3
@@ -92,7 +93,7 @@ _CALL_LOCK = threading.RLock()
 #   직렬화로 N 배 느리다). 락 안에서 결손을 다시 세므로 뒤따르는 스레드는 받을 것이 없다.
 _ENSURE_LOCK = threading.RLock()
 _LAST_CALL_TS = [0.0]
-_DISABLED_UNTIL = [0.0]     # 401/429 뒤 헛호출을 막는 쿨다운(epoch)
+_DISABLED_UNTIL = [0.0]     # 401/429·무응답 뒤 헛호출을 막는 쿨다운(epoch) — 파일에도 남는다(_save_cooldown)
 _DISABLED_REASON = [""]
 
 
@@ -122,7 +123,7 @@ def is_available():
     이미 받아 둔 확정분은 그대로 읽어야 한다(_ensure_or_none 이 꼬리만 잘라 준다) —
     안 그러면 한도 한 번에 지수·선물·금이 하루 종일 사라진다(웹 스크래핑 폴백은 2026-10-05 제거).
     """
-    return is_configured() and time.time() >= _DISABLED_UNTIL[0]
+    return is_configured() and not _cooling_down()
 
 
 def status_text():
@@ -130,7 +131,7 @@ def status_text():
     if not api_key():
         return False, (f"KRX Open API 미사용 — {ENV_KEY} 미설정. openapi.krx.co.kr 에서 인증키를 받아 "
                        f"~/.htsrc 에 export 하고 재기동하세요(종목 일봉·지수·금현물은 종전 소스로 폴백).")
-    if time.time() < _DISABLED_UNTIL[0]:
+    if _cooling_down():
         return False, f"KRX Open API 일시 비활성 — {_DISABLED_REASON[0]}"
     msg = "KRX Open API 사용 (종목 일봉·지수·V코스피200·코스피200선물·금현물, 전일 확정분)"
     gap = stock_gap()
@@ -267,6 +268,54 @@ def _disable(seconds, reason):
     _DISABLED_UNTIL[0] = time.time() + float(seconds)
     _DISABLED_REASON[0] = reason
     logger.warning(f"[KRX-OPENAPI] {reason} — {int(seconds)}초 동안 호출을 멈춘다")
+    _COOLDOWN_LOADED[0] = True      # 파일은 이제 이 값이다 — 뒤늦게 옛 기록을 읽어 덮지 않는다
+    _save_cooldown()
+
+
+#  [2026-12-12] 쿨다운을 저장소 옆 파일에도 남긴다 — 메모리에만 있으면 재기동할 때마다 첫 호출이
+#   타임아웃을 다시 다 채운다(서버 무응답 중 다시 띄우면 기동이 그만큼 또 멈춘다). 읽기는 프로세스당
+#   한 번(_cooling_down 첫 호출) — 다른 프로세스가 나중에 건 쿨다운은 그쪽 첫 실패로 알게 된다.
+_COOLDOWN_LOADED = [False]
+
+
+def _cooldown_path():
+    return _db_path() + ".cooldown.json"
+
+
+def _save_cooldown():
+    try:
+        path = _cooldown_path()
+        d = os.path.dirname(path)
+        if d and not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"until": _DISABLED_UNTIL[0], "reason": _DISABLED_REASON[0]}, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception as e:      # noqa: BLE001 - 남기지 못해도 이 프로세스의 쿨다운은 그대로다
+        logger.debug(f"[KRX-OPENAPI] 쿨다운 기록 실패: {e}")
+
+
+def _load_saved_cooldown():
+    _COOLDOWN_LOADED[0] = True
+    try:
+        with open(_cooldown_path(), encoding="utf-8") as f:
+            saved = json.load(f)
+        until = float(saved.get("until") or 0)
+    except Exception:           # noqa: BLE001 - 없거나 깨졌으면 쿨다운 없음
+        return
+    if until > time.time() and until > _DISABLED_UNTIL[0]:
+        _DISABLED_UNTIL[0] = until
+        _DISABLED_REASON[0] = f"{saved.get('reason') or ''} (직전 실행에서 이어짐)"
+        logger.warning(f"[KRX-OPENAPI] 직전 실행의 쿨다운이 {int(until - time.time())}초 남았다 — "
+                       f"{_DISABLED_REASON[0]}")
+
+
+def _cooling_down():
+    """쿨다운 중이라 네트워크를 타면 안 되는가. 첫 호출 때 직전 실행이 남긴 쿨다운을 읽는다."""
+    if not _COOLDOWN_LOADED[0]:
+        _load_saved_cooldown()
+    return time.time() < _DISABLED_UNTIL[0]
 
 
 def _seconds_until_midnight():
@@ -278,6 +327,11 @@ def _seconds_until_midnight():
 TRANSIENT_RETRIES = 2          # 빈 본문·네트워크 오류·5xx 는 잠깐의 것이라 몇 번 더 묻는다
 TRANSIENT_RETRY_WAIT_SEC = 1.5
 NO_RESPONSE_COOLDOWN_SEC = 600   # 타임아웃(서버 응답 없음) 뒤 호출을 멈추는 시간 — _call_once 주석
+#  [2026-12-12] 평소 응답은 한 건 2초 남짓(시장 전체 일별매매 포함, 파이는 저장까지 3초)이다. 응답 타임아웃은
+#   바이트 사이 대기라 큰 본문도 받는 동안엔 끊기지 않는다 — 10초면 평소의 5배 여유다. 종전 30초는 서버가
+#   무응답일 때 기동 지수 예열을 그만큼 세웠다.
+CONNECT_TIMEOUT_SEC = 5
+READ_TIMEOUT_SEC = 10
 
 
 def _call(api_id, bas_dd):
@@ -306,7 +360,7 @@ def _call_once(api_id, bas_dd):
     key = api_key()
     if not key:
         raise OpenAPIError(f"{ENV_KEY} 미설정")
-    if time.time() < _DISABLED_UNTIL[0]:
+    if _cooling_down():
         raise OpenAPIError(f"쿨다운 중: {_DISABLED_REASON[0]}")
     import requests
     cat = API[api_id][0]
@@ -314,10 +368,11 @@ def _call_once(api_id, bas_dd):
     _throttle()
     try:
         resp = requests.get(url, params={"basDd": str(bas_dd)},
-                            headers={"AUTH_KEY": key, "User-Agent": "my-stock-hts"}, timeout=30)
+                            headers={"AUTH_KEY": key, "User-Agent": "my-stock-hts"},
+                            timeout=(CONNECT_TIMEOUT_SEC, READ_TIMEOUT_SEC))
     except requests.exceptions.Timeout as e:
         #  [2026-12-12] 타임아웃은 '잠깐의 것'이 아니라 서버가 응답하지 않는 것이다(평소 응답은 2초 남짓).
-        #   토요일 13시 KRX 서버 두 곳이 TLS 연결만 받고 응답을 안 줘, 기동 지수 예열이 30초×3회씩
+        #   토요일 13시 KRX 서버 두 곳이 TLS 연결만 받고 응답을 안 줘, 기동 지수 예열이 (당시) 30초×3회씩
         #   두 번 — 3분 넘게 메인 스레드가 멈췄다. 재시도 없이 쿨다운을 걸어, 그동안은 401·429 때처럼
         #   받아 둔 확정분만 쓴다. 연결 끊김·빈 본문 같은 다른 일시 오류는 아래에서 종전대로 재시도한다.
         _disable(NO_RESPONSE_COOLDOWN_SEC, f"서버 응답 없음({api_id} {bas_dd}: {e})")
@@ -651,7 +706,7 @@ def _ensure_or_none(api_ids, lookback_days, max_calls, now=None):
     """
     end_dd = latest_available_dd(now)
     start_dd = _start_dd(lookback_days, end_dd)
-    if time.time() < _DISABLED_UNTIL[0]:
+    if _cooling_down():
         return _stored_span(api_ids, start_dd, end_dd, now=now)
     inline = max_calls is None
     if inline and _background_fill_enabled():
@@ -966,7 +1021,7 @@ def listing_map(max_calls=None, now=None):
     #  [2026-10-02] 백그라운드 적재 중이면 기다리지 않고 저장분을 쓴다(목록은 하루 묵어도 무해).
     #   상한 없이 ensure 에 들어가면 적재가 끝날 때까지(최대 수십 분) 시장 판정·종목명이 멈춘다.
     busy = max_calls is None and background_fill_running()
-    if time.time() >= _DISABLED_UNTIL[0] and not busy:
+    if not _cooling_down() and not busy:
         try:
             remaining, _ = ensure(list(BASE_INFO_APIS) + list(STOCK_APIS), end_dd, end_dd,
                                   max_calls=max_calls, now=now,

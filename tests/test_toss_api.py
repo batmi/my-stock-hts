@@ -2539,6 +2539,63 @@ def test_regular_closes_do_not_ask_yf_for_today_during_session(monkeypatch):
     assert calls == []
 
 
+def test_regular_closes_on_integer_close_column_without_warning(monkeypatch):
+    """[2026-12-12] KRX Open API 가 비어 대체 소스(정수형 종가) 일봉이 오면 실수 대입이 FutureWarning 을 쏟고
+    (파이 실측), pandas 3 에선 오류가 돼 보정이 통째로 버려진다 — 경고를 오류로 바꿔도 보정이 들어가야 한다."""
+    import warnings
+    import pandas as pd
+    import api
+    from api import toss as _t
+    _reset_krx_store({"005930": {"20260914": {"c": 249000.0, "s": "brk"}}})
+    monkeypatch.setattr(_t, "_toss_yf_regular_closes", lambda code, a, b: {"20260915": 251000.5})
+    monkeypatch.setattr(api, "_nxt_quote_phase", lambda: "offhours")
+    df = pd.DataFrame({'date': ["20260914", "20260915"], 'open': [1, 2], 'high': [1, 2], 'low': [1, 2],
+                       'close': [248500, 250500], 'volume': [1, 1]})
+    assert df['close'].dtype.kind == 'i'
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        out = api._toss_apply_regular_closes("005930", df)
+    assert list(out['close']) == [249000.0, 251000.5]
+
+
+def test_yf_regular_closes_ask_for_unadjusted_prices(monkeypatch):
+    """[2026-12-12] yfinance download 기본값은 배당 수정주가다(삼성전자 9/18: 수정 256,552.375 / 실제 261,000)
+    — 정규장 종가는 auto_adjust=False 로 받는다."""
+    import pandas as pd
+    import api
+    from api import toss as _t
+    _reset_krx_store({})
+    m_yf = MagicMock(return_value=pd.DataFrame({"Close": [261000.0]}, index=pd.to_datetime(["2026-09-18"])))
+    with patch.object(api, "fetch_yfinance_data", m_yf), patch.object(api, "_toss_krx_close_put") as m_put:
+        assert _t._toss_yf_regular_closes("TSTADJ", "20260918", "20260918") == {"20260918": 261000.0}
+        assert _t._toss_yf_krx_close("TSTADJ2", "20260918") == 261000.0
+    assert m_yf.call_count == 2 and all(c.kwargs.get("auto_adjust") is False for c in m_yf.call_args_list)
+    m_put.assert_called_with("TSTADJ2", "20260918", 261000.0, source="yf")
+
+
+def test_close_store_drops_adjusted_yf_values_once(tmp_path, monkeypatch):
+    """[2026-12-12] 표식 없는 저장 파일의 'yf' 는 수정주가다 — 읽을 때 한 번 버리고, 다음 저장이 표식을 남겨
+    그 뒤의 'yf'(비수정)는 다시 읽어도 남는다. 다른 출처는 손대지 않는다."""
+    import json
+    import api
+    from api import toss as _t
+    path = tmp_path / "toss_krx_close.json"
+    monkeypatch.setattr(_t, "_toss_krx_close_path", lambda: str(path))
+    saved = _t._toss_krx_close_store
+    try:
+        path.write_text(json.dumps({"005930": {"20260918": {"c": 256552.375, "s": "yf"},
+                                               "20260914": {"c": 249000.0, "s": "brk"}}}), encoding="utf-8")
+        _t._toss_krx_close_store = None
+        assert api._toss_krx_close_get("005930", "20260918") is None, "수정주가 'yf' 는 버린다"
+        assert api._toss_krx_close_get("005930", "20260914") == 249000.0, "다른 출처는 남는다"
+
+        api._toss_krx_close_put("005930", "20260918", 261000.0, source="yf")
+        _t._toss_krx_close_store = None                      # 재기동
+        assert api._toss_krx_close_get("005930", "20260918", trusted_only=True) == 261000.0
+    finally:
+        _t._toss_krx_close_store = saved
+
+
 def test_break_capture_stores_brk_once(monkeypatch):
     import api
     from api import toss as _t

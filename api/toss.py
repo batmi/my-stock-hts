@@ -239,7 +239,28 @@ def _toss_krx_close_load_locked():
                 _toss_krx_close_store = {}
         except Exception:
             _toss_krx_close_store = {}
+        _toss_krx_close_drop_adjusted_yf(_toss_krx_close_store)
     return _toss_krx_close_store
+
+
+#  [2026-12-12] 이 표식이 없는 파일의 'yf' 값은 yfinance **배당 수정주가**다(_toss_yf_regular_closes 주석).
+#   읽을 때 한 번 버리고 표식을 단다 — 다음 저장(put)이 표식을 파일에 남기므로 그 뒤의 'yf' 는 비수정 종가다.
+_TOSS_CLOSE_YF_RAW_MARK = "__yf_unadjusted__"
+
+
+def _toss_krx_close_drop_adjusted_yf(store):
+    if store.get(_TOSS_CLOSE_YF_RAW_MARK):
+        return
+    dropped = 0
+    for per in store.values():
+        if not isinstance(per, dict):
+            continue
+        for d in [d for d, v in per.items() if isinstance(v, dict) and v.get("s") == "yf"]:
+            del per[d]
+            dropped += 1
+    store[_TOSS_CLOSE_YF_RAW_MARK] = 1
+    if dropped:
+        logger.info(f"[Toss] 정규장 종가 저장소의 yfinance 수정주가 {dropped}건을 버린다(필요한 날만 비수정 종가로 다시 받음)")
 
 
 #  저장 형식: {code: {date: {"c": 종가, "s": 출처}}} — 출처 'yf'는 KRX 종가로 검증된 값,
@@ -269,6 +290,9 @@ def _toss_krx_close_unpack(v):
 #   단일가다(옛 분봉 캡처 'cap' 은 NXT 혼입으로 주식엔 부정확했던 것과 다르다).
 #  'yf' 는 특정일에 공식 종가와 다른 값을 준 적이 있으나(237거래일 중 2~4일, 최대 1.59%) 9/14 이후로는
 #   매일 애프터 변동폭만큼 어긋나는 'krx' 보다 낫다.
+#   [2026-12-12] 그 어긋남은 yfinance 기본값(auto_adjust=True)의 배당 수정주가였을 공산이 크다 — 배당락
+#   전 날짜를 배당락 뒤에 받으면 배당만큼 낮게 온다(삼성전자 9/29 배당 4,601원 → 9/18 종가 261,000 이
+#   256,552.375). 이제 비수정 종가(auto_adjust=False)로 받는다.
 #  'oa' = KRX Open API 저장소의 그날 종가(정규장 단일가, krx_openapi.stock_close) — 2026-10-05.
 #   일봉 프레임이 아니라 그날 한 칸을 저장소에서 직접 읽으므로 애프터 최종가가 섞일 수 없다.
 _TOSS_CLOSE_VERIFIED_SOURCES = ("oa", "krx", "yf", "brk")
@@ -588,7 +612,7 @@ def _toss_yf_krx_close(code, ref_date):
         end = (datetime.strptime(ref_date, "%Y%m%d") + timedelta(days=1)).strftime("%Y-%m-%d")
         for suffix in (".KS", ".KQ"):
             ticker = f"{code}{suffix}"
-            df = _api().fetch_yfinance_data(ticker, start=start, end=end)
+            df = _api().fetch_yfinance_data(ticker, start=start, end=end, auto_adjust=False)
             if df is None or getattr(df, 'empty', True):
                 continue
             if isinstance(df.columns, pd.MultiIndex):
@@ -1028,6 +1052,9 @@ def _toss_apply_regular_closes(code, df):
             return df
         out = df.copy()
         mask = out['date'].astype(str).map(lambda d: d in closes)
+        #  [2026-12-12] 대체 소스 일봉은 종가가 정수형이다 — 실수를 그 열에 넣으면 pandas 가 FutureWarning 을
+        #   화면에 쏟고(파이 실측), pandas 3 에선 오류가 돼 아래 except 가 보정을 통째로 버린다. 열을 먼저 실수로.
+        out['close'] = out['close'].astype(float)
         out.loc[mask, 'close'] = out.loc[mask, 'date'].astype(str).map(closes).astype(float)
         out.attrs.update(df.attrs)
         out.attrs['regular_close_dates'] = len(closes)
@@ -1042,6 +1069,11 @@ def _toss_yf_regular_closes(code, start_date, end_date):
 
     _toss_yf_krx_close 의 구간 버전 — 빠진 날이 여럿이면 날짜마다 두드리지 않고 한 번에 받는다.
     실패는 (code, start~end) 키로 쿨다운해 주기적 갱신마다 재시도하지 않는다.
+
+    [2026-12-12] auto_adjust=False — yfinance 1.4.1 의 download 기본값은 배당·분할 **수정주가**라, 배당락
+     뒤에 배당락 전 날짜를 받으면 실제 종가보다 배당만큼 낮다(실측 삼성전자 9/18: 수정 256,552.375 /
+     실제 261,000, 9/29 배당 4,601원). 그 값이 'yf' 로 저장돼 KRX Open API 가 비는 날(12-12 서버 무응답)
+     토스 모드 지표에 들어갔다. 옛 'yf' 값은 _toss_krx_close_drop_adjusted_yf 가 한 번 버린다.
     """
     out = {}
     if not code or not start_date or not end_date:
@@ -1056,7 +1088,7 @@ def _toss_yf_regular_closes(code, start_date, end_date):
         end = (datetime.strptime(end_date, "%Y%m%d") + timedelta(days=1)).strftime("%Y-%m-%d")
         for suffix in (".KS", ".KQ"):
             ticker = f"{code}{suffix}"
-            df = _api().fetch_yfinance_data(ticker, start=start, end=end)
+            df = _api().fetch_yfinance_data(ticker, start=start, end=end, auto_adjust=False)
             if df is None or getattr(df, 'empty', True):
                 continue
             if isinstance(df.columns, pd.MultiIndex):

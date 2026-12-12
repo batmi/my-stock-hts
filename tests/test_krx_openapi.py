@@ -6,6 +6,8 @@
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
+import json
+import os
 import time
 
 import pandas as pd
@@ -689,3 +691,56 @@ def test_a_timeout_cools_down_instead_of_retrying(tmp_path, monkeypatch):
         assert oa.is_available(), "연결 끊김은 쿨다운을 걸지 않는다"
     finally:
         oa._DISABLED_UNTIL[0] = 0.0
+
+
+def test_requests_use_short_connect_and_read_timeouts(tmp_path, monkeypatch):
+    """[2026-12-12] 무응답 서버에 기동이 30초씩 서던 자리 — 연결 5초·응답 10초(평소 응답 2초의 5배)로 묻는다."""
+    import requests
+    monkeypatch.setattr(config, "KRX_OPENAPI_DB_PATH", str(tmp_path / "oa.db"), raising=False)
+    monkeypatch.setenv(oa.ENV_KEY, "TESTKEY")
+    monkeypatch.setattr(oa, "_throttle", lambda: None)
+    oa._DISABLED_UNTIL[0] = 0.0
+    seen = {}
+
+    def fake_get(url, **k):
+        seen.update(k)
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {"OutBlock_1": []}
+        return resp
+
+    monkeypatch.setattr(requests, "get", fake_get)
+    assert oa._call("kospi_dd_trd", "20261211") == []
+    assert seen["timeout"] == (5, 10) == (oa.CONNECT_TIMEOUT_SEC, oa.READ_TIMEOUT_SEC)
+
+
+def test_cooldown_survives_a_restart_and_expires(tmp_path, monkeypatch):
+    """[2026-12-12] 쿨다운이 메모리에만 있으면 재기동마다 첫 호출이 타임아웃을 다시 채운다 — 파일에 남겨 이어받는다.
+    지난 기록은 무시하고, 이미 더 긴 쿨다운이 걸려 있으면 짧은 기록으로 줄이지 않는다."""
+    monkeypatch.setattr(config, "KRX_OPENAPI_DB_PATH", str(tmp_path / "oa.db"), raising=False)
+    monkeypatch.setenv(oa.ENV_KEY, "TESTKEY")
+    monkeypatch.setattr(oa, "_COOLDOWN_LOADED", [True])
+    monkeypatch.setattr(oa, "_DISABLED_UNTIL", [0.0])
+    monkeypatch.setattr(oa, "_DISABLED_REASON", [""])
+
+    oa._disable(600, "서버 응답 없음(kospi_dd_trd 20261211)")
+    assert os.path.exists(oa._cooldown_path())
+
+    # 재기동: 메모리는 비고 아직 읽지 않은 상태
+    oa._COOLDOWN_LOADED[0], oa._DISABLED_UNTIL[0], oa._DISABLED_REASON[0] = False, 0.0, ""
+    assert not oa.is_available(), "직전 실행의 쿨다운을 이어받는다"
+    assert "서버 응답 없음" in oa._DISABLED_REASON[0] and "직전 실행" in oa._DISABLED_REASON[0]
+    with pytest.raises(oa.OpenAPIError, match="쿨다운 중"):
+        oa._call_once("kospi_dd_trd", "20261211")
+
+    # 지난 기록은 무시
+    with open(oa._cooldown_path(), "w", encoding="utf-8") as f:
+        json.dump({"until": time.time() - 1, "reason": "옛 기록"}, f)
+    oa._COOLDOWN_LOADED[0], oa._DISABLED_UNTIL[0] = False, 0.0
+    assert oa.is_available()
+
+    # 더 긴 쿨다운(429 자정까지)을 짧은 기록으로 줄이지 않는다
+    with open(oa._cooldown_path(), "w", encoding="utf-8") as f:
+        json.dump({"until": time.time() + 60, "reason": "짧은 것"}, f)
+    long_until = time.time() + 3600
+    oa._COOLDOWN_LOADED[0], oa._DISABLED_UNTIL[0] = False, long_until
+    assert oa._cooling_down() and oa._DISABLED_UNTIL[0] == long_until

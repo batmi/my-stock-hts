@@ -81,7 +81,7 @@ def yf_ticker_call(symbol, fn):
         return fn(yf.Ticker(symbol))
 
 
-def fetch_yfinance_data(tickers, period=None, start=None, end=None, interval="1d", group_by='column', _retried=False, threads=False, actions=False):
+def fetch_yfinance_data(tickers, period=None, start=None, end=None, interval="1d", group_by='column', _retried=False, threads=False, actions=False, auto_adjust=None):
     """yfinance 데이터 조회 통합 함수.
 
     [DB Lock 대응]
@@ -96,10 +96,13 @@ def fetch_yfinance_data(tickers, period=None, start=None, end=None, interval="1d
       (결과 데이터는 동일. 빈 응답/DB Lock 재시도 시엔 안전하게 순차(False)로 폴백)
     actions: True 면 배당(Dividends)·분할(Stock Splits) 열을 함께 받는다 — 배당 캘린더가 관심종목
       배당 이력을 종목마다 따로 묻지 않고 한 번에 받는다(2026-10-08).
+    auto_adjust: None 이면 yfinance 기본값(1.4.1 기준 True — 배당·분할 **수정주가**)을 그대로 쓴다.
+      거래소가 실제로 찍은 종가가 필요하면 False 를 넘긴다(2026-12-12 · api/toss._toss_yf_regular_closes 주석).
     """
+    adj_kw = {} if auto_adjust is None else {"auto_adjust": auto_adjust}
     try:
         with _YF_LOCK:
-            df = yf.download(tickers, period=period, start=start, end=end, interval=interval, group_by=group_by, progress=False, threads=threads, actions=actions)
+            df = yf.download(tickers, period=period, start=start, end=end, interval=interval, group_by=group_by, progress=False, threads=threads, actions=actions, **adj_kw)
 
         # [추가] 빈 결과(= tz 캐시 lock 등으로 인한 조용한 실패 가능성) → 캐시 정리 후 1회 재시도
         if not _retried and (df is None or getattr(df, 'empty', True)):
@@ -107,7 +110,7 @@ def fetch_yfinance_data(tickers, period=None, start=None, end=None, interval="1d
                 config.console.print(f"[dim yellow]yfinance 빈 응답({tickers}). 캐시 정리 후 1회 재시도합니다.[/dim yellow]")
             clear_yfinance_cache()
             time.sleep(0.5)  # 파일 잠금 해제 대기
-            return fetch_yfinance_data(tickers, period, start, end, interval, group_by, _retried=True, actions=actions)
+            return fetch_yfinance_data(tickers, period, start, end, interval, group_by, _retried=True, actions=actions, auto_adjust=auto_adjust)
         return df
     except Exception as e:
         err_msg = str(e).lower()
@@ -116,7 +119,7 @@ def fetch_yfinance_data(tickers, period=None, start=None, end=None, interval="1d
                 config.console.print(f"[dim yellow]yfinance DB Lock 감지: {e}. 캐시 정리 후 재시도합니다.[/dim yellow]")
             clear_yfinance_cache()
             time.sleep(0.5) # 파일 잠금 해제 대기
-            return fetch_yfinance_data(tickers, period, start, end, interval, group_by, _retried=True, actions=actions)
+            return fetch_yfinance_data(tickers, period, start, end, interval, group_by, _retried=True, actions=actions, auto_adjust=auto_adjust)
         raise e
 
 # ==========================================================
