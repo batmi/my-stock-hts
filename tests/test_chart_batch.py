@@ -464,3 +464,126 @@ def test_run_batch_draws_from_the_back_and_reports_in_basket_order(no_skip, tmp_
          patch.object(chart_batch, "_print_summary"):
         res = chart_batch.run_batch(list(T), "daily", 6)
     assert [(r["code"], r["status"]) for r in res] == [("005930", "cancel"), ("000660", "cancel"), ("NVDA", "ok")]
+
+
+# ── [7]-[4] 그룹 편집 (2026-12-13) ──────────────────────────────────
+#  3-7 메뉴 입력: [7] 그룹 설정 → [4] 그룹 편집 → 슬롯 → (편집 메뉴) … → b(편집 끝) → b(3-7 나가기)
+KR3 = [{"code": "005930", "name": "삼성전자"}, {"code": "000660", "name": "SK하이닉스"},
+       {"code": "035420", "name": "NAVER"}]
+
+
+def _codes(slot="A"):
+    return [i["code"] for i in chart_batch.load_groups().get(slot, [])]
+
+
+def test_group_edit_disabled_without_groups():
+    seen = []
+
+    def fake_menu(title, items, default_choice="1", **k):
+        seen.append(k.get("disabled"))
+        return "b"
+
+    with patch("core.utils.show_menu", side_effect=fake_menu), patch("core.utils.clear_screen"):
+        chart_batch._group_menu([T[0]], {}, None)
+    assert seen == [{"1", "3", "4"}]                 # 그룹이 없으면 불러오기·삭제·편집 회색
+
+
+@pytest.mark.parametrize("pos,expected", [
+    ("", ["005930", "NVDA", "000660"]),        # Enter: 맨 끝
+    ("1", ["000660", "005930", "NVDA"]),       # 맨 앞
+    ("2", ["005930", "000660", "NVDA"]),       # 사이
+])
+def test_group_edit_adds_at_chosen_position_and_saves_at_once(pos, expected):
+    chart_batch.write_group("A", [T[0], T[2]])
+    #  국내 주식 목록에서 2번(SK하이닉스)을 골라 pos 자리에 넣는다. 저장 단계를 따로 거치지 않는다.
+    _run_menu(["7", "4", "A", "1", "2", pos, "b", "b"])
+    assert _codes() == expected
+
+
+def test_group_edit_position_rejects_out_of_range_and_cancel_keeps_group():
+    chart_batch.write_group("A", [T[0]])
+    _run_menu(["7", "4", "A", "1", "2", "9", "x", "b", "b", "b"])     # 범위 밖·문자는 다시 묻고 b 는 취소
+    assert _codes() == ["005930"]
+    _run_menu(["7", "4", "A", "1", "2", "9", "1", "b", "b"])          # 다시 물은 자리에 1 → 맨 앞
+    assert _codes() == ["000660", "005930"]
+
+
+def test_group_edit_skips_duplicates_and_respects_cap(monkeypatch):
+    monkeypatch.setattr(config, "BATCH_CHART_MAX", 3)
+    chart_batch.write_group("A", [T[0], T[2]])
+    #  1·2·3 번을 모두 골라도 삼성전자는 이미 있고 상한 3개라 SK하이닉스 하나만 들어간다.
+    _run_menu(["7", "4", "A", "1", "all", "", "b", "b"], stocks=KR3)
+    assert _codes() == ["005930", "NVDA", "000660"]
+    #  이미 있는 종목만 고르면 위치를 묻지 않는다(다음 입력 'b' 가 편집 메뉴를 닫는다).
+    _run_menu(["7", "4", "A", "1", "1", "b", "b"], stocks=KR3)
+    assert _codes() == ["005930", "NVDA", "000660"]
+
+
+def test_group_edit_removes_and_empty_group_asks_before_deleting_slot():
+    chart_batch.write_group("A", [T[0], T[1], T[2]])
+    chart_batch.write_group("B", [T[0]])
+    _run_menu(["7", "4", "A", "7", "1,3", "b", "b"])
+    assert _codes() == ["000660"]
+    _run_menu(["7", "4", "A", "7", "0", "n", "b", "b"])       # 비게 되면 묻고, n 이면 그대로
+    assert _codes() == ["000660"]
+    _run_menu(["7", "4", "A", "7", "0", "y", "b"])            # y 면 슬롯을 지우고 3-7 로 돌아간다
+    assert set(chart_batch.load_groups()) == {"B"}
+
+
+def test_group_edit_updates_basket_loaded_from_that_group():
+    """그룹 A 를 불러온 그대로의 바구니는 편집 뒤 그룹 A 와 같아진다 — 바로 [9] 로 그려도 고친 대로."""
+    chart_batch.write_group("A", [T[0], T[2]])
+    run = _run_menu(["7", "1", "A", "7", "4", "A", "1", "2", "1", "9", "1"])
+    assert [b["code"] for b in run.call_args.args[0]] == ["000660", "005930", "NVDA"]
+
+
+def test_group_edit_leaves_modified_or_unrelated_basket_alone():
+    chart_batch.write_group("A", [T[0], T[2]])
+    chart_batch.write_group("B", [T[2]])
+    #  그룹 A 를 불러와 [8] 로 NVDA 를 뺀(수정된) 바구니 → A 를 편집해도 바구니는 그대로다.
+    run = _run_menu(["7", "1", "A", "8", "2", "7", "4", "A", "1", "2", "", "9", "1"])
+    assert [b["code"] for b in run.call_args.args[0]] == ["005930"]
+    #  그룹 B 를 불러온 바구니 → A 를 편집해도 바구니는 B 그대로다.
+    run = _run_menu(["7", "1", "B", "7", "4", "A", "7", "1", "9", "1"])
+    assert [b["code"] for b in run.call_args.args[0]] == ["NVDA"]
+
+
+def test_group_edit_save_failure_is_reported_and_group_unchanged():
+    chart_batch.write_group("A", [T[0]])
+    with patch("core.jsonio.save_json", return_value=False), \
+         patch.object(config.console, "print") as out:
+        _run_menu(["7", "4", "A", "1", "2", "", "b", "b"])
+    assert any("저장 실패" in str(c.args[0]) for c in out.call_args_list if c.args)
+    assert _codes() == ["005930"]
+
+
+def test_group_edit_returns_to_batch_menu_after_a_change_only():
+    """바뀌면 편집 메뉴를 닫고 3-7 메뉴로(그룹 설정의 다른 기능과 같다) — 취소면 편집 메뉴에 남는다."""
+    chart_batch.write_group("A", [T[0]])
+    menus = iter(["7", "4", "1", "7", "4", "7", "b", "b"])
+    seen = []
+
+    def fake_menu(title, items, default_choice="1", **k):
+        seen.append(title.split(" (")[0])
+        return next(menus)
+
+    #  편집 메뉴 [1] → 목록에서 2번 → 위치 Enter(맨 끝) → 저장 → 3-7
+    #  → [7] [4] 다시 A → [7] 삭제에서 Enter(취소) → 편집 메뉴에 남음 → b → 3-7 → b
+    asks = iter(["A", "2", "", "A", ""])
+    with patch("core.utils.show_menu", side_effect=fake_menu), patch("core.utils.clear_screen"), \
+         patch("rich.prompt.Prompt.ask", side_effect=lambda *a, **k: next(asks)), \
+         patch.object(config.session, "stock_data",
+                      {"stocks_kr": [{"code": "005930", "name": "삼성전자"}, {"code": "000660", "name": "SK하이닉스"}]},
+                      create=True), \
+         patch("core.utils.pause"):
+        chart_batch.batch_chart_menu()
+    assert _codes() == ["005930", "000660"]
+    assert seen == ["일괄 차트 생성", "그룹 설정", "그룹 A 편집", "일괄 차트 생성",
+                    "그룹 설정", "그룹 A 편집", "그룹 A 편집", "일괄 차트 생성"]
+
+
+def test_groups_text_shows_every_name():
+    """[2026-12-13] 그룹 설정의 저장된 그룹 줄은 종목을 모두 보인다(종전엔 70자에서 '…'로 잘랐다)."""
+    items = [{"code": f"{i:06d}", "name": f"아주긴종목이름{i:02d}", "ovs": False} for i in range(14)]
+    text = chart_batch._groups_text({"A": items})
+    assert "…" not in text and all(i["name"] in text for i in items)

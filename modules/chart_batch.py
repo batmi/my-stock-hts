@@ -283,10 +283,9 @@ def _keys(items):
     return [(i["code"], i["ovs"]) for i in items]
 
 
-def _group_line(slot, items, width=70):
+def _group_line(slot, items):
+    #  [2026-12-13] 종목을 모두 보인다(운용자 요청) — 종전엔 70자에서 '…'로 잘라 뒤쪽 종목이 안 보였다.
     names = ", ".join(i["name"] for i in items)
-    if len(names) > width:
-        names = names[:width - 1] + "…"
     return f"[{slot}] {len(items)}개 · {escape(names)}"
 
 
@@ -392,13 +391,128 @@ def _delete_group(groups):
     return new, slot
 
 
+def _ask_position(items, n_new):
+    """그룹에 새 종목 n_new 개를 넣을 자리(0 부터). Enter 는 맨 끝, 취소(b·q)면 None.
+
+    관심 종목 추가(7-2)와 같은 방식이다. 범위 밖·숫자 아닌 입력은 다시 묻는다.
+    """
+    config.console.print(f"[bold]그룹 종목 {len(items)}개[/bold]")
+    for i, it in enumerate(items, 1):
+        config.console.print(f"[{i}] {escape(it['name'])} ({escape(it['code'])})")
+    config.console.print()
+    while True:
+        sel = Prompt.ask(f"새 종목 {n_new}개를 넣을 위치 번호 [dim](1~{len(items) + 1} · Enter: 맨 끝 · 취소: b)[/dim]",
+                         default="", show_default=False).strip()
+        config.console.print()
+        if not sel:
+            return len(items)
+        if sel.lower() in ("b", "q"):
+            return None
+        if sel.isdigit() and 1 <= int(sel) <= len(items) + 1:
+            return int(sel) - 1
+        config.console.print(f"[red]'{escape(sel)}' — 1~{len(items) + 1} 사이 번호를 입력하세요.[/red]\n")
+
+
+def _edit_group(basket, groups, origin):
+    """[7]-[4] 그룹 편집 — 고른 그룹에 종목을 넣거나 빼 파일에 저장하고 3-7 메뉴로 돌아간다. (바뀐 그룹, 출처 슬롯).
+
+    취소·중복·저장 실패처럼 바뀐 것이 없으면 편집 메뉴에 남는다.
+
+    [2026-12-13] 운용자 요청: 불러오기 → 담기·빼기 → 같은 슬롯에 덮어쓰기를 거치지 않고 그룹을 고친다.
+    · 추가([1]~[6])는 3-7 의 담기 화면을 그대로 쓰고, 넣을 위치를 묻는다(중복 제외·상한은 바구니와 같다).
+    · 삭제([7])는 3-7 [8] 선택 삭제 화면을 그대로 쓴다. 그룹이 비게 되면 슬롯을 지울지 묻는다.
+    · 바구니가 이 그룹을 불러온 그대로면(수정 전) 바구니도 새 내용으로 맞춘다. 고친 바구니는 건드리지 않는다.
+    """
+    slot = _ask_slot(groups, "편집할 그룹", must_exist=True)
+    if slot is None:
+        return groups, origin
+    follow = bool(basket) and origin == slot and _keys(basket) == _keys(group_targets(groups, slot)[0])
+    menu_items = [
+        ("1", "국내 주식", "Domestic Stock"), ("2", "국내 ETF", "Domestic ETF"),
+        ("3", "미국 주식", "US Stock"), ("4", "미국 ETF", "US ETF"),
+        ("5", "시장 지수", "Market Indices"), ("6", "직접 입력", "Direct Input, comma-separated"),
+        ("7", "종목 삭제", "Delete"),
+    ]
+    base_len = len(context.USER_ACTION_BREADCRUMB)
+    last_choice = "1"
+    while True:
+        context.USER_ACTION_BREADCRUMB = context.USER_ACTION_BREADCRUMB[:base_len]
+        items = groups[slot]
+        names = ", ".join(escape(i["name"]) for i in items)
+        head = (f"[bold cyan]그룹 {slot} {len(items)}/{config.BATCH_CHART_MAX}개:[/bold cyan] {names}\n"
+                f"[dim][1]~[6] 으로 고른 종목은 이 그룹에 넣고 [7] 은 빼며, 바꾸면 바로 저장하고 일괄 차트 생성으로 돌아갑니다[/dim]\n")
+        choice = utils.show_menu(f"그룹 {slot} 편집 (Edit Group)", menu_items, default_choice=last_choice,
+                                 text_before=head)
+        if choice.lower() in ("b", "q"):
+            break
+        last_choice = choice
+        context.USER_ACTION_BREADCRUMB.append(f"[{choice}] {dict((k, v) for k, v, _ in menu_items)[choice]}")
+
+        if choice == "7":
+            picked = _pick_to_remove(list(items))
+            if not picked:
+                continue
+            keys = set(_keys(picked))
+            new_items = [i for i in items if (i["code"], i["ovs"]) not in keys]
+            if not new_items:
+                if not _ask_yes(f"그룹 {slot} 이(가) 비게 됩니다 — 그룹을 지울까요?"):
+                    continue
+                new = write_group(slot, None)
+                if new is None:
+                    config.console.print(f"[red]그룹 {slot} 삭제 실패 — 바뀌지 않았습니다 (상세는 로그 참조)[/red]")
+                    utils.pause()
+                    continue
+                logger.info(f"[chart_batch] 그룹 {slot} 편집: 모든 종목을 빼 그룹을 지움")
+                if follow:
+                    basket.clear()
+                return new, (None if origin == slot else origin)
+            action = f"{len(items) - len(new_items)}개 뺌"
+        else:
+            if choice in _SOURCE_KEYS:
+                picked = _pick_from_watchlist(choice)
+            elif choice == "5":
+                picked = _pick_indices()
+            else:
+                picked = _pick_direct()
+            if not picked:
+                continue
+            tmp = list(items)
+            added, dropped = _add_to_basket(tmp, picked)
+            if dropped:
+                config.console.print(f"[yellow]최대 {config.BATCH_CHART_MAX}개까지 담을 수 있어 {dropped}개는 빠졌습니다 "
+                                     f"(BATCH_CHART_MAX 로 조정).[/yellow]")
+                utils.pause()
+            if not added:
+                if not dropped:
+                    config.console.print("[dim]이미 그룹에 있는 종목입니다.[/dim]")
+                    utils.pause()
+                continue
+            pos = _ask_position(items, added)
+            if pos is None:
+                continue
+            new_items = items[:pos] + tmp[len(items):] + items[pos:]
+            action = f"{added}개를 {pos + 1}번 자리에 넣음"
+        new = write_group(slot, new_items)
+        if new is None:
+            config.console.print(f"[red]그룹 {slot} 저장 실패 — 바뀌지 않았습니다 (상세는 로그 참조)[/red]")
+            utils.pause()
+            continue
+        groups = new
+        logger.info(f"[chart_batch] 그룹 {slot} 편집: {action} → {', '.join(i['code'] for i in groups[slot])}")
+        if follow:
+            basket[:] = [dict(i) for i in group_targets(groups, slot)[0]]
+        break       # 바뀌었으면 3-7 메뉴로 돌아간다(운용자 요청 · 그룹 설정의 다른 기능과 같다)
+    context.USER_ACTION_BREADCRUMB = context.USER_ACTION_BREADCRUMB[:base_len]
+    return groups, origin
+
+
 def _group_menu(basket, groups, origin):
-    """[7] 그룹 설정 — 불러오기·저장·삭제 중 하나를 하고 3-7 메뉴로 돌아간다. (바뀐 그룹, 바구니의 출처 슬롯)."""
+    """[7] 그룹 설정 — 불러오기·저장·삭제·편집 중 하나를 하고 3-7 메뉴로 돌아간다. (바뀐 그룹, 바구니의 출처 슬롯)."""
     menu_items = [("1", "그룹 불러오기", "Load"), ("2", "현재 선택을 그룹으로 저장", "Save"),
-                  ("3", "그룹 삭제", "Delete")]
+                  ("3", "그룹 삭제", "Delete"), ("4", "그룹 편집", "Edit")]
     disabled = set()
     if not groups:
-        disabled |= {"1", "3"}
+        disabled |= {"1", "3", "4"}
     if not basket or groups is None:
         disabled.add("2")
     if groups is None:
@@ -416,6 +530,8 @@ def _group_menu(basket, groups, origin):
     if choice == "2":
         groups, slot = _save_group(basket, groups)
         return groups, (slot or origin)
+    if choice == "4":
+        return _edit_group(basket, groups, origin)
     groups, slot = _delete_group(groups)
     return groups, (None if slot and slot == origin else origin)
 
