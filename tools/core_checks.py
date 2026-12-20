@@ -69,6 +69,11 @@ CORE_TESTS = (
     "tests/test_audit_seed_notice.py",
     "tests/test_audit_common_conventions.py",
     "tests/test_audit_synergy_boundary.py",
+    # 보안(로그/텔레그램 마스킹, 웹차트 경계, CI 워크플로 하드닝)
+    "tests/test_log_masking.py",
+    "tests/test_telegram_notify_security.py",
+    "tests/test_webchart_ci_and_audit_security.py",
+    "tests/test_webchart_reorder_delete.py",
 )
 
 

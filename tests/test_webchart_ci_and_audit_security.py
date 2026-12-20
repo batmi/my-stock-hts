@@ -256,6 +256,8 @@ def test_webchart_html_removes_innerhtml_and_inline_cardclick(tmp_path, monkeypa
     ("Headers: {'appKey': 'MYREALAPPKEY', 'appSecret': 'MYREALAPPSECRET'}", "MYREALAPPSECRET"),
     ('{"client_secret": "TOSS_SECRET_XYZ", "access_token": "TOK_123"}', "TOSS_SECRET_XYZ"),
     ('{"client_secret": "TOSS_SECRET_XYZ", "access_token": "TOK_123"}', "TOK_123"),
+    ('{"secret": "PLAIN_JSON_SECRET_42"}', "PLAIN_JSON_SECRET_42"),
+    ("{'Secret': 'MIXED_CASE_DICT_SECRET_42'}", "MIXED_CASE_DICT_SECRET_42"),
     ("{'X-API-KEY': 'skm_secret_value'}", "skm_secret_value"),
     ('{"accountNo": "1234567890"}', "1234567890"),
     ("url?client_secret=QS_SECRET_99&ok=1", "QS_SECRET_99"),
@@ -264,6 +266,7 @@ def test_webchart_html_removes_innerhtml_and_inline_cardclick(tmp_path, monkeypa
 def test_mask_sensitive_handles_case_and_json_dicts(sample, secret):
     out = config.mask_sensitive(sample)
     assert secret not in out
+    assert ("***MASKED***" in out) or ("****" in out)
 
 
 def test_toss_resolve_account_seq_masks_account_in_log(caplog, monkeypatch):
