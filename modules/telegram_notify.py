@@ -6,12 +6,14 @@ api.py에서 분리된 send_telegram_message / send_telegram_photo 구현.
 호출·테스트 patch 는 계속 api.send_telegram_message 방식으로 동작한다.
 (수신/명령 처리는 modules/telegram_bot.py 담당)
 """
+import html
 import json
 import logging
 import os
 import re
 import threading
 import time
+from urllib.parse import urlsplit
 
 import requests
 
@@ -20,6 +22,38 @@ from core import context
 from core.executors import tg_sender_executor
 
 logger = logging.getLogger(__name__)
+
+_TELEGRAM_BOT_SEGMENT_RE = re.compile(r'/bot[^/\s?\'")]+')
+
+
+def _redact_telegram_secrets(text):
+    """텔레그램 봇 토큰 및 민감 URL 세그먼트를 로그·콘솔 출력 전에 마스킹한다."""
+    if text is None:
+        return ""
+    masked = str(text)
+    if not masked:
+        return masked
+    masked = _TELEGRAM_BOT_SEGMENT_RE.sub('/bot[REDACTED]', masked)
+    token = getattr(config, 'TELEGRAM_BOT_TOKEN', '')
+    if token:
+        masked = masked.replace(str(token), '[REDACTED]')
+    mask_fn = getattr(config, 'mask_sensitive', None)
+    if callable(mask_fn):
+        masked = mask_fn(masked)
+    return masked
+
+
+def _is_safe_http_url(url):
+    """Telegram HTML <a href> 에 허용할 http/https URL 인지 검증한다."""
+    if not isinstance(url, str) or not url:
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc.strip())
 
 # [안전장치] 발신 상태. 전송은 비동기(스레드 풀)라 호출부가 성공 여부를 알 수 없다.
 #  그래서 종전에는 손절 경보가 안 갔는데도 간 줄 알고 넘어갔다 — 텔레그램이 죽었다는
@@ -125,7 +159,7 @@ def alert_delivered(message, urgent=False):
     try:
         return bool(send_telegram_message(message, is_urgent=urgent, sync=True))
     except Exception as e:      # noqa: BLE001 - 전달 실패로 취급해 다음 기회에 재시도한다
-        logger.warning(f"[경보] 텔레그램 전송 오류 — 다음 기회에 재시도합니다: {e}")
+        logger.warning(f"[경보] 텔레그램 전송 오류 — 다음 기회에 재시도합니다: {_redact_telegram_secrets(e)}")
         return False
 
 
@@ -175,9 +209,13 @@ def send_telegram_message(message, reply_markup=None, is_urgent=False, sync=Fals
 
     # [추가] 마크다운 링크 복원 (HTML <a> 태그로 변환)
     for token, (text, url) in link_map.items():
-        # 텍스트 부분도 이스케이프 처리
-        safe_text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        clean_message = clean_message.replace(token, f'<a href="{url}">{safe_text}</a>')
+        # 텍스트와 URL 속성 모두 HTML 이스케이프 처리 및 허용 스킴(http/https) 검증
+        safe_text = html.escape(text, quote=False)
+        if _is_safe_http_url(url):
+            safe_url = html.escape(url, quote=True)
+            clean_message = clean_message.replace(token, f'<a href="{safe_url}">{safe_text}</a>')
+        else:
+            clean_message = clean_message.replace(token, safe_text)
 
     # [수정] 종목 코드에 링크 자동 적용 (네이버 증권)
     # 패턴: 괄호 안의 6자리 숫자/영문(국내) 또는 영문 대문자(해외) -> 예: (005930), (0080G0), (AAPL)
@@ -220,7 +258,7 @@ def send_telegram_message(message, reply_markup=None, is_urgent=False, sync=Fals
     final_msg = f"{clean_message.rstrip()}\n\n{account_info}"
 
     # [수정] 전송 메시지 로그 기록 (시스템 로그로 변경)
-    log_content = final_msg.replace('\n', ' | ')
+    log_content = _redact_telegram_secrets(final_msg.replace('\n', ' | '))
     logger.info(f"[Telegram] 메시지 발송: {log_content}")
 
     # [추가] 4000자 분할 로직 (긴 메시지 자동 분할 전송)
@@ -246,12 +284,14 @@ def send_telegram_message(message, reply_markup=None, is_urgent=False, sync=Fals
 
     def _send_task():
         url = f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/sendMessage"
-        
+        safe_log_url = _redact_telegram_secrets(url)
+
         # [추가] 화면 디버그 로그 (요청)
         if context.is_screen_output_allowed() and config.SCREEN_DEBUG_LEVEL in ["TRACE", "DEBUG"]:
-            config.console.print(f"[dim cyan][TRACE] REQ (TELEGRAM) | POST {config.mask_sensitive(url)}[/dim cyan]")
+            config.console.print(f"[dim cyan][TRACE] REQ (TELEGRAM) | POST {safe_log_url}[/dim cyan]")
             if config.SCREEN_DEBUG_LEVEL == "DEBUG":
-                config.console.print(f"[dim cyan]  > Message: {message.replace(chr(10), ' ')}[/dim cyan]")
+                safe_debug_msg = _redact_telegram_secrets(str(message).replace(chr(10), ' '))
+                config.console.print(f"[dim cyan]  > Message: {safe_debug_msg}[/dim cyan]")
 
         # [수정] 재시도 로직 추가 (최대 3회)
         max_retries = 3
@@ -276,25 +316,28 @@ def send_telegram_message(message, reply_markup=None, is_urgent=False, sync=Fals
                     current_timeout = (3.0, 5.0 + attempt * 2.5)     # (connect, read)
                     res = requests.post(url, data=data, timeout=current_timeout)
                     
+                    safe_res_text = _redact_telegram_secrets(res.text) if res.status_code != 200 else ""
                     if context.is_screen_output_allowed() and config.SCREEN_DEBUG_LEVEL in ["TRACE", "DEBUG"]:
                         config.console.print(f"[dim magenta][TRACE] RES (TELEGRAM) Status:{res.status_code} Chunk {i+1}/{len(msg_chunks)} ({attempt+1}/{max_retries})[/dim magenta]")
                         if config.SCREEN_DEBUG_LEVEL == "DEBUG" and res.status_code != 200:
-                             config.console.print(f"[dim red]  > Error: {res.text}[/dim red]")
-                    
+                            config.console.print(f"[dim red]  > Error: {safe_res_text}[/dim red]")
+
                     if res.status_code == 200:
                         logger.info(f"[Telegram] 전송 성공 (Chunk {i+1}/{len(msg_chunks)})")
                         success_chunk = True
                         break
                     else:
-                        last_error = f"HTTP {res.status_code}: {str(res.text)[:100]}"
-                        logger.error(f"[Telegram] 전송 실패 (Chunk {i+1}/{len(msg_chunks)}, {attempt+1}/{max_retries}) Status: {res.status_code}, Msg: {res.text}")
+                        last_error = f"HTTP {res.status_code}: {safe_res_text[:100]}"
+                        logger.error(f"[Telegram] 전송 실패 (Chunk {i+1}/{len(msg_chunks)}, {attempt+1}/{max_retries}) Status: {res.status_code}, Msg: {safe_res_text}")
                 except Exception as e:
                     # [추가] 네트워크 오류 등 긴 에러 메시지 축약
-                    error_msg = str(e)
-                    if "Network is unreachable" in error_msg:
+                    raw_error = str(e)
+                    if "Network is unreachable" in raw_error:
                         error_msg = "네트워크 통신 불가 (Network is unreachable)"
-                    elif "Max retries exceeded" in error_msg:
+                    elif "Max retries exceeded" in raw_error:
                         error_msg = "서버 접속 지연 (Connection Timeout)"
+                    else:
+                        error_msg = _redact_telegram_secrets(raw_error)
 
                     if context.is_screen_output_allowed() and config.SCREEN_DEBUG_LEVEL in ["TRACE", "DEBUG"]:
                         config.console.print(f"[dim red][TRACE] ERR (TELEGRAM) {error_msg} ({attempt+1}/{max_retries})[/dim red]")
@@ -311,7 +354,7 @@ def send_telegram_message(message, reply_markup=None, is_urgent=False, sync=Fals
 
         # [안전장치] 못 간 메시지를 로그·화면에 남긴다. 알림 경로가 죽은 상태에서
         #  '알림이 조용하다'를 '이상 없음'으로 읽으면 손절 경보를 통째로 놓친다.
-        summary = " ".join(str(message).split())[:120]
+        summary = _redact_telegram_secrets(" ".join(str(message).split()))[:120]
         if sent_all:
             _record_delivery(True)
             return True
@@ -366,15 +409,18 @@ def send_telegram_photo(file_path, caption=None):
                 logger.info("[Telegram] 사진 전송 성공")
                 return True
             else:
-                logger.error(f"[Telegram] 사진 전송 실패({attempt+1}/{max_retries}) Status: {res.status_code}, Msg: {res.text}")
+                safe_res_text = _redact_telegram_secrets(res.text)
+                logger.error(f"[Telegram] 사진 전송 실패({attempt+1}/{max_retries}) Status: {res.status_code}, Msg: {safe_res_text}")
                 
         except Exception as e:
             # [추가] 네트워크 오류 등 긴 에러 메시지 축약
-            error_msg = str(e)
-            if "Network is unreachable" in error_msg:
+            raw_error = str(e)
+            if "Network is unreachable" in raw_error:
                 error_msg = "네트워크 통신 불가 (Network is unreachable)"
-            elif "Max retries exceeded" in error_msg:
+            elif "Max retries exceeded" in raw_error:
                 error_msg = "서버 접속 지연 (Connection Timeout)"
+            else:
+                error_msg = _redact_telegram_secrets(raw_error)
 
             if context.is_screen_output_allowed() and config.SCREEN_DEBUG_LEVEL in ["TRACE", "DEBUG"]:
                 config.console.print(f"[dim red][TRACE] ERR (TELEGRAM PHOTO) {error_msg}[/dim red]")
