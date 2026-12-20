@@ -152,35 +152,69 @@ def __dir__():
     return sorted(set(globals()) | set(_NAME_INDEX))
 
 
+_MISSING = object()
+_ROUTED_STACK_MAX = 16
+
+
+class _LayerAttr:
+    """서브모듈에 실체가 있는 이름을 패키지 속성으로 비추는 데이터 디스크립터.
+
+    데이터 디스크립터(`__get__`/`__set__`/`__delete__`)여야 pytest 9.2+ 의
+    `monkeypatch.setattr(api, name, v)` 가 `api.__dict__` 부재를 이유로
+    `oldval = NOTSET` 으로 오판해 복원 때 `delattr` 을 부르지 않는다.
+    또한 `mock.patch('api.X', ..., create=True)` 등이 `delattr` 을 불러도
+    서브모듈에서 이름을 영구 삭제하지 않고 직전 값을 되돌린다.
+    """
+    __slots__ = ("_name", "_layers", "_prev")
+
+    def __init__(self, name, layers):
+        self._name = name
+        self._layers = layers
+        self._prev = []
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self
+        return getattr(self._layers[0], self._name)
+
+    def __set__(self, obj, value):
+        snap = tuple(getattr(layer, self._name, _MISSING) for layer in self._layers)
+        self._prev.append(snap)
+        del self._prev[:-_ROUTED_STACK_MAX]
+        for layer in self._layers:
+            setattr(layer, self._name, value)
+        #  패키지 쪽에는 사본을 남기지 않는다 — 남기면 이후 읽기가 서브모듈이 아니라
+        #  그 사본을 보게 되어, 서브모듈이 값을 다시 묶었을 때 조용히 어긋난다.
+        obj.__dict__.pop(self._name, None)
+
+    def __delete__(self, obj):
+        if self._prev:
+            snap = self._prev.pop()
+            for layer, prev_val in zip(self._layers, snap):
+                if prev_val is _MISSING:
+                    try:
+                        delattr(layer, self._name)
+                    except AttributeError:
+                        pass
+                else:
+                    setattr(layer, self._name, prev_val)
+            obj.__dict__.pop(self._name, None)
+            return
+        for layer in self._layers:
+            try:
+                delattr(layer, self._name)
+            except AttributeError:
+                pass
+        obj.__dict__.pop(self._name, None)
+
+
 class _ApiPackage(_types.ModuleType):
     """api.X = ... 를 그 이름을 가진 서브모듈 전부에 전파하는 모듈 타입."""
 
-    def __setattr__(self, name, value):
-        layers = _NAME_INDEX.get(name) if not name.startswith('__') else None
-        if layers:
-            for layer in layers:
-                setattr(layer, name, value)
-            #  패키지 쪽에는 사본을 남기지 않는다 — 남기면 이후 읽기가 서브모듈이 아니라
-            #  그 사본을 보게 되어, 서브모듈이 값을 다시 묶었을 때 조용히 어긋난다.
-            self.__dict__.pop(name, None)
-            return
-        self.__dict__[name] = value
 
-    def __delattr__(self, name):
-        #  [주의 · 테스트] 삭제도 전파된다. `mock.patch('api.X', create=True)` 는 종료 시
-        #   restore 가 아니라 **delattr** 을 부르므로, X 가 실제로 어느 서브모듈에 있으면
-        #   그 세션 내내 사라진다(뒤 테스트가 AttributeError 로 깨진다 — 실측).
-        #   이미 있는 이름에는 create=True 를 쓰지 말 것.
-        layers = _NAME_INDEX.get(name)
-        if layers:
-            for layer in layers:
-                try:
-                    delattr(layer, name)
-                except AttributeError:
-                    pass
-            self.__dict__.pop(name, None)
-            return
-        del self.__dict__[name]
-
+for _name, _layers in _NAME_INDEX.items():
+    if not hasattr(_ApiPackage, _name):
+        setattr(_ApiPackage, _name, _LayerAttr(_name, _layers))
+del _name, _layers
 
 _sys.modules[__name__].__class__ = _ApiPackage
