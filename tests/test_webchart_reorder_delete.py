@@ -83,7 +83,8 @@ def test_새_차트는_저장_순서_앞에_최신순으로_선다(chart_dir):
 def test_드롭_직후_클릭이_라이트박스를_열지_않는다(chart_dir):
     wd.update_chart_index(chart_dir)
     html = open(os.path.join(chart_dir, "index.html"), encoding="utf-8").read()
-    assert 'onclick="cardClick(' in html and 'onclick="openLightbox(' not in html
+    assert 'data-src="' in html and 'onclick="cardClick(' not in html and 'onclick="openLightbox(' not in html
+    assert "addEventListener('click'" in html
     assert "suppressClick" in html
 
 
@@ -151,4 +152,5 @@ def test_삭제_확인은_브라우저_confirm_이_아니라_페이지_안_창�
     for native in ("confirm(`", "confirm('", 'confirm("', "alert("):
         assert native not in script, f"브라우저 기본 창을 다시 쓴다: {native}"
     assert 'id="confirm"' in html and "askConfirm(" in script
-    assert "escapeHtml(title)" in script, "종목명이 HTML 로 들어가므로 이스케이프해야 한다"
+    assert "innerHTML" not in script, "DOM XSS 방지를 위해 innerHTML 대신 textContent/createElement 를 쓴다"
+    assert "textContent" in script and "createElement('b')" in script
