@@ -1064,9 +1064,6 @@ class TelegramCommander:
         custom_rules = auto_trade._enrich_rules_with_weights(custom_rules)
         if not custom_rules:
             return "📭 설정된 개별 종목 룰이 없습니다."
-            
-        # [추가] 제한 종목 로드
-        restricted_stocks = auto_trade.get_restricted_stocks()
 
         target = " ".join(args).strip()
         filtered_rules = []
@@ -1116,10 +1113,6 @@ class TelegramCommander:
         data = auto_trade.load_restricted_stocks()
         if not data:
             return "📭 트레이딩 제한 종목이 없습니다."
-            
-        # [추가] 개별 룰 로드
-        custom_rules = db_manager.db.get_all_stock_strategies()
-        rules_map = {r['code']: True for r in custom_rules}
 
         msg = f"🚫 [트레이딩 제한 종목 ({len(data)}개)]\n"
         for code, info in data.items():
@@ -1454,12 +1447,7 @@ class TelegramCommander:
         
         # 매도(청산) 내역만 필터링하여 손익 합산
         sell_trades = [t for t in trades if "매도" in t.get('type', '') or "sell" in t.get('type', '').lower()]
-        
-        # [추가] 제한 종목 및 개별 룰 로드
-        restricted_stocks = auto_trade.get_restricted_stocks()
-        custom_rules = db_manager.db.get_all_stock_strategies()
-        rules_map = {r['code']: True for r in custom_rules}
-        
+
         total_sell_amt = 0
         total_buy_amt_for_sell = 0
         gross_profit = 0

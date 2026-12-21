@@ -92,10 +92,9 @@ def test_get_common_headers(mock_token, restore_account_context):
     h2 = utils.get_common_headers("TR123")
     assert h2['appKey'] == "real_k"
 
-@patch.dict('sys.modules', {'tradingview_screener': None})
-@patch('core.utils.yf.Ticker')
+@patch('yfinance.Ticker')
 def test_get_exchange_rate_fallback(mock_ticker):
-    """TradingView 없을 때 yfinance fallback 및 에러 무시 테스트"""
+    """yfinance 조회 성공과, 실패 시 마지막 성공값·기본값 폴백 테스트"""
     # yfinance 정상
     mock_ticker.return_value.fast_info.last_price = 1350.5
     rate = utils.get_exchange_rate()

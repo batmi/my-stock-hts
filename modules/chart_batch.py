@@ -740,7 +740,7 @@ def batch_chart_menu():
             if sel is None:
                 continue
             p_type, months = sel
-            logging.info(f"운영자 실행: {' - '.join(context.USER_ACTION_BREADCRUMB)} "
+            logger.info(f"운영자 실행: {' - '.join(context.USER_ACTION_BREADCRUMB)} "
                          f"({len(basket)}개: {', '.join(b['code'] for b in basket)})")
             run_batch(basket, p_type, months)
             utils.pause()

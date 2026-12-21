@@ -1,23 +1,19 @@
 # utils.py
 from rich.prompt import Prompt
-import yfinance as yf
 import logging
 import config
-config.silence_yfinance_numpy_warning()  # yfinance import 뒤에 걸어야 억제 유효(아래 함수 주석 참조)
 from core import context # [추가]
 from core import constants
-import math
 import functools
 from contextlib import closing
 from rich.table import Table
-from rich import box
 from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn
 import os
 import re
 import sqlite3
 import time
 import unicodedata
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 logger = logging.getLogger(__name__)
 
@@ -61,18 +57,12 @@ def market_today(is_overseas=False):
 def get_common_headers(tr_id):
     # [수정] 컨텍스트에 따라 적절한 앱 키/시크릿 선택
     use_auto = getattr(context.trade_context, 'use_auto_account', False)
-    is_sim = False
-    
-    if is_sim:
-        app_key = config.session.app_key
-        app_secret = config.session.app_secret
+    if use_auto and config.session.auto_app_key:
+        app_key = config.session.auto_app_key
+        app_secret = config.session.auto_app_secret
     else:
-        if use_auto and config.session.auto_app_key:
-            app_key = config.session.auto_app_key
-            app_secret = config.session.auto_app_secret
-        else:
-            app_key = config.session.real_app_key
-            app_secret = config.session.real_app_secret
+        app_key = config.session.real_app_key
+        app_secret = config.session.real_app_secret
 
     import api      # 지연 임포트 — core 는 상위 계층을 import 시점에 끌어오지 않는다
     return {
@@ -142,22 +132,8 @@ def get_exchange_rate():
     global _fx_fallback_last_log
 
     try:
-        # 1. TradingView 기반 환율 조회 (가장 빠르고 Lock 없음)
-        from tradingview_screener import get_all_indicators
-        tv_data = get_all_indicators("FX_IDC:USDKRW")
-        if tv_data and 'close' in tv_data:
-            rate = _plausible_fx(tv_data['close'])
-            if rate is not None:
-                if config.SCREEN_DEBUG_LEVEL in ["TRACE", "DEBUG"]:
-                    config.console.print(f"[dim magenta][TRACE] RES (TradingView) | Rate: {rate:.2f}[/dim magenta]")
-                return _remember_fx(rate)
-            logger.warning(f"[환율] TradingView 응답이 환율로 쓸 수 없는 값입니다: "
-                           f"{tv_data.get('close')!r} — 다음 경로로 넘어갑니다")
-    except Exception:
-        pass
-
-    try:
-        # 2. yfinance Fallback
+        # yfinance 조회. [2026-12-21] 그 앞의 TradingView 경로(tradingview_screener.get_all_indicators)는
+        #  패키지에 없는 함수라 2026-04-05 도입 때부터 늘 ImportError 로 조용히 건너뛰어졌다 — 지웠다.
         import api      # 지연 임포트 — core 는 상위 계층을 import 시점에 끌어오지 않는다
         raw = api.yf_ticker_call("KRW=X", lambda t: getattr(t.fast_info, 'last_price', None))
         if raw:

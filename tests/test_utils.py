@@ -54,7 +54,7 @@ def test_account_context():
     assert context.trade_context.use_auto_account is True
 
 
-@patch("core.utils.yf.Ticker")
+@patch("yfinance.Ticker")
 def test_get_exchange_rate_failure(mock_ticker):
     """환율 조회 실패 시 기본 환율 반환 테스트"""
     mock_ticker.side_effect = Exception("Connection Error")

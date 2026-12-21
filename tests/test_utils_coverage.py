@@ -16,7 +16,7 @@ def test_get_common_headers_auto_account():
         assert headers['appKey'] == "auto_key"
         assert headers['appSecret'] == "auto_secret"
 
-@patch('core.utils.yf.Ticker')
+@patch('yfinance.Ticker')
 def test_get_exchange_rate_failure(mock_ticker):
     """환율 조회 실패 시 기본값 반환 테스트"""
     mock_ticker.side_effect = Exception("YFinance API Error")

@@ -13,6 +13,7 @@ get_exchange_rate 의 값은 해외 평가액을 원화로 환산하는 데 쓰�
 import logging
 
 import pytest
+import yfinance
 
 import config
 from core import utils
@@ -29,55 +30,46 @@ class _Ticker:
 
 
 @pytest.fixture
-def no_tv(monkeypatch):
-    """TradingView 경로를 막아 yfinance 경로만 남긴다."""
-    import builtins
-    real_import = builtins.__import__
-
-    def _blocked(name, *a, **k):
-        if name == 'tradingview_screener':
-            raise ImportError("blocked in test")
-        return real_import(name, *a, **k)
-
-    monkeypatch.setattr(builtins, '__import__', _blocked)
+def fx_state_reset(monkeypatch):
+    """마지막 성공 환율과 폴백 로그 시각을 테스트마다 비운다."""
     monkeypatch.setattr(utils, '_fx_fallback_last_log', 0.0, raising=False)
     monkeypatch.setattr(utils, '_fx_last_good', {"rate": None, "ts": 0.0})
     yield
 
 
 @pytest.mark.parametrize("bogus", [0, 0.0, -1450.0, float('nan'), 1.0, 999999.0, "", None])
-def test_환율로_쓸_수_없는_값은_기본값으로_되돌린다(no_tv, monkeypatch, bogus):
+def test_환율로_쓸_수_없는_값은_기본값으로_되돌린다(fx_state_reset, monkeypatch, bogus):
     """0·음수·NaN·자릿수가 어긋난 값이 계수로 들어가면 총자산이 조용히 틀어진다."""
-    monkeypatch.setattr(utils.yf, 'Ticker', lambda sym: _Ticker(bogus))
+    monkeypatch.setattr(yfinance, 'Ticker', lambda sym: _Ticker(bogus))
     assert utils.get_exchange_rate() == config.DEFAULT_EXCHANGE_RATE
 
 
 @pytest.mark.parametrize("good", [1300.0, 1450.5, 900.0, 2000.0])
-def test_정상_범위의_값은_그대로_쓴다(no_tv, monkeypatch, good):
+def test_정상_범위의_값은_그대로_쓴다(fx_state_reset, monkeypatch, good):
     """좁게 잡아 정상 환율을 거르면 그것이 더 나쁘다."""
-    monkeypatch.setattr(utils.yf, 'Ticker', lambda sym: _Ticker(good))
+    monkeypatch.setattr(yfinance, 'Ticker', lambda sym: _Ticker(good))
     assert utils.get_exchange_rate() == good
 
 
-def test_기본값_폴백은_흔적을_남긴다(no_tv, monkeypatch, caplog):
+def test_기본값_폴백은_흔적을_남긴다(fx_state_reset, monkeypatch, caplog):
     """고정 환율로 자산을 재고 있다는 사실은 운영자가 알아야 한다.
     종전에는 DEBUG/TRACE 를 켜지 않으면 아무 흔적도 없었다."""
     def _boom(sym):
         raise RuntimeError("network down")
 
-    monkeypatch.setattr(utils.yf, 'Ticker', _boom)
+    monkeypatch.setattr(yfinance, 'Ticker', _boom)
     with caplog.at_level(logging.WARNING, logger=utils.logger.name):
         assert utils.get_exchange_rate() == config.DEFAULT_EXCHANGE_RATE
     assert any("환율" in r.message for r in caplog.records), \
         "환율 조회 실패가 아무 흔적도 남기지 않았다"
 
 
-def test_폴백_로그는_반복해서_도배하지_않는다(no_tv, monkeypatch, caplog):
+def test_폴백_로그는_반복해서_도배하지_않는다(fx_state_reset, monkeypatch, caplog):
     """이 함수는 화면·자산집계에서 자주 불린다 — 파이 로그를 채우면 안 된다."""
     def _boom(sym):
         raise RuntimeError("network down")
 
-    monkeypatch.setattr(utils.yf, 'Ticker', _boom)
+    monkeypatch.setattr(yfinance, 'Ticker', _boom)
     with caplog.at_level(logging.WARNING, logger=utils.logger.name):
         for _ in range(5):
             utils.get_exchange_rate()
@@ -85,21 +77,21 @@ def test_폴백_로그는_반복해서_도배하지_않는다(no_tv, monkeypatch
     assert len(fx_logs) == 1, f"폴백 로그가 {len(fx_logs)}번 찍혔다 — 묶이지 않았다"
 
 
-def test_실패하면_기한_안의_마지막_성공_환율을_쓴다(no_tv, monkeypatch, caplog):
+def test_실패하면_기한_안의_마지막_성공_환율을_쓴다(fx_state_reset, monkeypatch, caplog):
     """[2026-10-05] 고정 기본값보다 몇 분 전에 실제로 받은 환율이 훨씬 정확하다."""
-    monkeypatch.setattr(utils.yf, 'Ticker', lambda sym: _Ticker(1388.5))
+    monkeypatch.setattr(yfinance, 'Ticker', lambda sym: _Ticker(1388.5))
     assert utils.get_exchange_rate() == 1388.5
 
     def _boom(sym):
         raise RuntimeError("network down")
 
-    monkeypatch.setattr(utils.yf, 'Ticker', _boom)
+    monkeypatch.setattr(yfinance, 'Ticker', _boom)
     with caplog.at_level(logging.WARNING, logger=utils.logger.name):
         assert utils.get_exchange_rate() == 1388.5
     assert any("전에 받은" in r.message for r in caplog.records), "마지막 성공값 사용을 알려야 한다"
 
 
-def test_기한이_지난_성공_환율은_쓰지_않는다(no_tv, monkeypatch):
+def test_기한이_지난_성공_환율은_쓰지_않는다(fx_state_reset, monkeypatch):
     import time as _t
     monkeypatch.setattr(utils, '_fx_last_good',
                         {"rate": 1388.5, "ts": _t.time() - utils.FX_LAST_GOOD_MAX_AGE_SEC - 1})
@@ -107,5 +99,5 @@ def test_기한이_지난_성공_환율은_쓰지_않는다(no_tv, monkeypatch):
     def _boom(sym):
         raise RuntimeError("network down")
 
-    monkeypatch.setattr(utils.yf, 'Ticker', _boom)
+    monkeypatch.setattr(yfinance, 'Ticker', _boom)
     assert utils.get_exchange_rate() == config.DEFAULT_EXCHANGE_RATE

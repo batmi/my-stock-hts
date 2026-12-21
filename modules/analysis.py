@@ -2858,7 +2858,6 @@ def diagnose_stock(target_code=None, target_name=None, target_is_overseas=False)
         sell_score_limit = _eng.rule_value(custom_rule if rule_applied else None, 'sell_score',
                                            config.SELL_STRATEGY["SELL_SCORE"])
         ema60_now = ind.get('ema_60')
-        structure_broken = ema60_now is None or current_price < ema60_now
         is_sell_signal, _ = _xr.trend_exit_fires(state, round(score, 1), ema60_now, current_price, sell_score_limit)
 
         sell_result = "[bold blue]매도(추세이탈)[/]" if is_sell_signal else "[bold green]보유(추세유지)[/]"
@@ -3258,8 +3257,7 @@ def diagnose_group_stocks(market_filter=None):
     # [추가] 트레이딩 제한 종목 로드
     from modules import auto_trade
     restricted_stocks = auto_trade.get_restricted_stocks()
-    any_restricted = False
-    
+
     # [추가] 예약 매매 및 메모 마커 조회
     try:
         pending_reserves = db_manager.db.get_pending_reserved_orders()

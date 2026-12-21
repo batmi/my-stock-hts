@@ -42,7 +42,7 @@ def test_get_tr_id_invalid():
     tr_id = utils.get_tr_id("invalid", "path", "here")
     assert tr_id == ""
 
-@patch("core.utils.yf.Ticker")
+@patch("yfinance.Ticker")
 def test_get_exchange_rate_success(mock_ticker):
     """환율 조회 성공 테스트"""
     mock_instance = MagicMock()
