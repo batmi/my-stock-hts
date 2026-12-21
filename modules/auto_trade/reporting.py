@@ -1014,6 +1014,7 @@ class TraderReportingMixin:
         #   던진 경우(None)만 '확인 불가'로 적는다.
         kospi_info = kosdaq_info = None
         kospi_adj = kosdaq_adj = 0.0
+        off_stats = {}   # 시장 필터가 꺼져 있을 때 표시용으로만 새로 판정한 값(_update_indices)
 
         # 3. 자산 및 손익 현황 (안전성 핵심)
         current_asset = None
@@ -1065,7 +1066,15 @@ class TraderReportingMixin:
                     # [추가] 지수 상태 정보가 없으면 업데이트 시도 (시장 필터링 사용 시)
                     # 시스템이 정지 상태이거나 장 시작 전이라도 상태 조회 시에는 최신 정보를 보여주기 위함
                     if not getattr(config, 'USE_MARKET_FILTER', True):
-                        return
+                        #  필터가 꺼져 있으면 매매 루프가 캐시를 갱신하지 않는다(loop.py) — 남은 캐시는 끄기 전
+                        #   판정일 수 있다. 표시용으로만 새로 판정하고 캐시(market_index_status)는 건드리지 않는다.
+                        out = {}
+                        for m in ("KOSPI", "KOSDAQ"):
+                            try:
+                                out[m] = _pkg().market_filter_status(m)
+                            except Exception:
+                                out[m] = {"is_healthy": False, "unknown": True, "current": 0}
+                        return out
                     need_update = False
                     if "KOSPI" not in self.market_index_status or "KOSDAQ" not in self.market_index_status:
                         need_update = True
@@ -1092,7 +1101,7 @@ class TraderReportingMixin:
                     _k, _q = fut_regime.result()
                     if _k: kospi_info, kospi_adj = _k, _k.get('score_adj', 0.0)
                     if _q: kosdaq_info, kosdaq_adj = _q, _q.get('score_adj', 0.0)
-                    fut_indices.result()
+                    off_stats = fut_indices.result() or {}
 
                 # [수정] 중복 API 호출 방지 및 동일 스냅샷 기반 현재 자산 일괄 계산
                 tot_evlu = 0
@@ -1152,27 +1161,45 @@ class TraderReportingMixin:
         regime_desc = f"EMA {rp.get('REGIME_EMA_FAST', 9)}/{rp.get('REGIME_EMA_SLOW', 41)} 교차 + {rp.get('REGIME_CONFIRM_PCT', 5.0):g}% 확인"
         table.add_row("시장 국면", f"KOSPI: {k_regime_str} (보정: {kospi_adj:+.1f}점) / KOSDAQ: {q_regime_str} (보정: {kosdaq_adj:+.1f}점) [dim]({regime_desc})[/]")
 
-        # [추가] 지수 추세 상태 표시 (시장 필터링 사용 시)
-        if getattr(config, 'USE_MARKET_FILTER', True):
-            # ... existing code ...
+        # [추가] 지수 추세 상태 표시
+        #  [2026-12-21] 필터가 꺼져 있어도 판정과 근거를 보인다(/status 와 같다) — 지수가 지금 선의 어느 쪽에
+        #   있고 며칠째인지는 필터를 켤지 정하는 근거다. 다만 매수를 막는다는 말로 읽히지 않게 (미적용)을 붙이고
+        #   보류 종목 수는 그리지 않는다.
+        use_filter = getattr(config, 'USE_MARKET_FILTER', True)
+        if use_filter:
             kospi_stat = self.market_index_status.get("KOSPI")
             kosdaq_stat = self.market_index_status.get("KOSDAQ")
-            
-            def get_stat_msg(stat):
-                # [Fix] 판단 불가(조회 실패)는 '확인 중'이 아니라 '매수 보류' 상태임을 명시한다.
-                if isinstance(stat, dict) and stat.get('unknown'):
-                    return "[yellow]판단 불가 (신규 매수 보류)[/]"
-                if not stat or not isinstance(stat, dict) or stat.get('current', 0) == 0:
-                    return "[dim]확인 중[/]"
+        else:
+            kospi_stat = off_stats.get("KOSPI")
+            kosdaq_stat = off_stats.get("KOSDAQ")
 
-                is_healthy = stat.get('is_healthy', True)
-                current = stat.get('current', 0)
-                trend_icon = "(상승)" if is_healthy else "(하락)"
-                color = "red" if is_healthy else "blue"
-                return f"[{color}]{current:,.0f} {trend_icon}[/]"
-            
-            table.add_row("지수 추세", f"KOSPI: {get_stat_msg(kospi_stat)} / KOSDAQ: {get_stat_msg(kosdaq_stat)}")
-            
+        def get_stat_msg(stat):
+            # [Fix] 판단 불가(조회 실패)는 '확인 중'이 아니라 '매수 보류' 상태임을 명시한다.
+            if isinstance(stat, dict) and stat.get('unknown'):
+                return "[yellow]판단 불가 (신규 매수 보류)[/]" if use_filter else "[yellow]판단 불가[/]"
+            if not stat or not isinstance(stat, dict) or stat.get('current', 0) == 0:
+                return "[dim]확인 중[/]"
+
+            is_healthy = stat.get('is_healthy', True)
+            current = stat.get('current', 0)
+            trend_icon = "(상승)" if is_healthy else "(하락)"
+            color = "red" if is_healthy else "blue"
+            return f"[{color}]{current:,.0f} {trend_icon}[/]"
+
+        off_note = "" if use_filter else " [dim](필터 꺼짐 — 미적용, 매수를 막지 않음)[/]"
+        table.add_row("지수 추세", f"KOSPI: {get_stat_msg(kospi_stat)} / KOSDAQ: {get_stat_msg(kosdaq_stat)}{off_note}")
+
+        #  판정 근거 — /status 와 같은 줄(_format_market_filter_basis). 필터가 켜져 있으면 루프가 판정 때 남긴
+        #   근거, 꺼져 있으면 방금 새로 판정한 근거다. 판정 불가(근거 없음)면 줄이 없다 — 위 '판단 불가'가 말한다.
+        basis_rows = []
+        for _name, _stat in (("KOSPI", kospi_stat), ("KOSDAQ", kosdaq_stat)):
+            _det = _stat.get('filter') if isinstance(_stat, dict) else None
+            for i, line in enumerate(self._format_market_filter_basis(_det)):
+                basis_rows.append(f"{_name if i == 0 else '':<7}{line}")
+        if basis_rows:
+            table.add_row("필터 근거", "\n".join(basis_rows))
+        
+        if use_filter:
             # [추가] 필터링 보류 개수 표시
             skip_k = self.skipped_by_market_filter_count.get("KOSPI", 0)
             skip_q = self.skipped_by_market_filter_count.get("KOSDAQ", 0)

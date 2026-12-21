@@ -57,6 +57,83 @@ def test_print_status(mock_deposit, mock_balance, trader):
         # 호출 여부만 확인 (내용 검증은 복잡함)
         assert mock_print.called
 
+@patch('modules.auto_trade.api.get_domestic_balance', return_value=([], []))
+@patch('modules.auto_trade.api.get_deposit_balance', return_value={'d2_deposit': 400000})
+@patch('modules.auto_trade.api.is_holiday_today', return_value=False)
+@patch('modules.analysis.get_market_regime_detail', side_effect=Exception("재생 안 함"))
+def test_print_status_shows_market_filter_basis(_regime, _hol, _dep, _bal, trader, monkeypatch):
+    """메뉴 5-3 상태표에 /status 와 같은 시장 필터 판정 근거 줄(지수/SMA·사유·지속 봉 수)이 나온다."""
+    import pandas as pd
+    from rich.console import Console
+    from rich.table import Table
+    from rich.cells import cell_len
+    from core import indicators
+
+    monkeypatch.setattr(config, 'USE_MARKET_FILTER', True)
+    up = indicators.get_market_filter_detail(pd.Series([2000.0 + i for i in range(120)]), 80, 1.0)
+    down = indicators.get_market_filter_detail(pd.Series([1000.0 - i for i in range(120)]), 80, 1.0)
+    up.update(asof="2026-12-19", source="KRX")
+    trader.market_index_status = {
+        "KOSPI": {"is_healthy": True, "unknown": False, "current": up["close"], "filter": up},
+        "KOSDAQ": {"is_healthy": False, "unknown": False, "current": down["close"], "filter": down},
+    }
+
+    tables = []
+    with patch('config.console.print', side_effect=lambda *a, **k: tables.extend(x for x in a if isinstance(x, Table))):
+        trader.print_status()
+    rec = Console(width=200, record=True)
+    for t in tables:
+        rec.print(t)
+    text = rec.export_text()
+
+    assert "필터 근거" in text
+    for basis in trader._format_market_filter_basis(up) + trader._format_market_filter_basis(down):
+        assert basis in text, f"근거 줄이 빠졌다: {basis}"
+    assert "12/19 KRX" in text
+    assert max(cell_len(l.rstrip()) for l in text.splitlines()) <= 135, "상태표가 135열을 넘는다"
+
+
+@patch('modules.auto_trade.api.get_domestic_balance', return_value=([], []))
+@patch('modules.auto_trade.api.get_deposit_balance', return_value={'d2_deposit': 400000})
+@patch('modules.auto_trade.api.is_holiday_today', return_value=False)
+@patch('modules.analysis.get_market_regime_detail', side_effect=Exception("재생 안 함"))
+def test_print_status_shows_basis_when_filter_off(_regime, _hol, _dep, _bal, trader, monkeypatch):
+    """필터가 꺼져 있어도 메뉴 5-3 에 판정 근거가 나온다 — 새로 판정하고, (미적용)을 밝히고, 보류 종목 수는 없다.
+
+    꺼져 있으면 루프가 캐시를 갱신하지 않으므로 남은 캐시(끄기 전 판정)를 쓰면 안 되고, 화면이 캐시를 바꿔도 안 된다.
+    """
+    import pandas as pd
+    from rich.console import Console
+    from rich.table import Table
+    from core import indicators
+
+    monkeypatch.setattr(config, 'USE_MARKET_FILTER', False)
+    down = indicators.get_market_filter_detail(pd.Series([1000.0 - i for i in range(120)]), 80, 1.0)
+    fresh = {"KOSPI": {"is_healthy": False, "unknown": False, "current": down["close"], "filter": down},
+             "KOSDAQ": {"is_healthy": False, "unknown": True, "current": 0}}
+    stale = {"KOSPI": {"is_healthy": True, "unknown": False, "current": 9999.0, "filter": None}}
+    trader.market_index_status = dict(stale)
+    monkeypatch.setattr('modules.auto_trade.market_filter_status', lambda m, df=None: fresh[m])
+
+    tables = []
+    with patch('config.console.print', side_effect=lambda *a, **k: tables.extend(x for x in a if isinstance(x, Table))), \
+         patch.object(trader, '_get_skipped_stocks_count', return_value=(5, 5)) as skipped:
+        trader.print_status()
+    rec = Console(width=200, record=True)
+    for t in tables:
+        rec.print(t)
+    text = rec.export_text()
+
+    for basis in trader._format_market_filter_basis(down):
+        assert basis in text, f"근거 줄이 빠졌다: {basis}"
+    assert "9,999" not in text, "끄기 전 캐시 판정을 보였다"
+    assert "미적용" in text
+    assert "신규 매수 보류" not in text and "매수 보류" not in text.split("지수 추세")[1].split("\n")[0]
+    assert "종목 매수 보류" not in text, "필터가 꺼져 있는데 보류 종목 수를 그렸다"
+    skipped.assert_not_called()
+    assert trader.market_index_status == stale, "화면 조회가 매매 루프의 캐시를 바꿨다"
+
+
 def test_conclusion_monitor_loop():
     """체결 감시자 루프 테스트"""
     monitor = ConclusionMonitor()
