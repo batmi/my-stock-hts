@@ -1649,7 +1649,7 @@ def main():
                             #  (^VKOSPI·^K200FUT·^US02Y)는 조회 자체가 실패했다.
                             indices_list = market.selectable_indices()
                             dict_list = [{'name': n, 'code': c} for n, c in indices_list]
-                            idx, item = utils.search_stock_in_list(dict_list, title="시장 지수 목록", display_func=lambda i, s: f"[{i+1}] {s.get('name', 'Unknown')}")
+                            idx, item = utils.search_stock_in_list(dict_list, title="시장 지수 목록", display_func=lambda i, s: f"[{i+1:>2}] {s.get('name', 'Unknown')}", columns=2)
                             if item:
                                 target_name = item['name']
                                 target_code, target_ovs = market.resolve_index_source(target_name, item['code'])

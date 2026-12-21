@@ -567,7 +567,8 @@ def _pick_indices():
     from modules import market
     dict_list = [{"name": n, "code": c} for n, c in market.selectable_indices()]
     picked = utils.select_multiple_from_list(
-        dict_list, title="시장 지수 목록", display_func=lambda i, s: f"[{i+1}] {s.get('name', 'Unknown')}")
+        dict_list, title="시장 지수 목록", display_func=lambda i, s: f"[{i+1:>2}] {s.get('name', 'Unknown')}",
+        columns=2)
     items = []
     for it in picked or []:
         code, ovs = market.resolve_index_source(it["name"], it["code"])

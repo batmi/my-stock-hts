@@ -67,3 +67,52 @@ def test_get_exchange_rate_failure(mock_ticker):
 def test_adjust_to_tick_invalid_input():
     """adjust_to_tick에 잘못된 입력이 들어왔을 때 0을 반환하는지 확인"""
     assert utils.adjust_to_tick("abc", False) == 0
+
+def _render_list(monkeypatch, call):
+    """목록 선택 함수를 b(이전)로 바로 빠져나오게 하고, 찍힌 화면을 글자로 돌려준다."""
+    from rich.console import Console
+    rec = Console(width=120, record=True)
+    monkeypatch.setattr(config, 'console', rec)
+    monkeypatch.setattr(utils.Prompt, 'ask', lambda *a, **k: 'b')
+    call()
+    return rec.export_text()
+
+
+def test_market_index_list_prints_in_two_columns(monkeypatch):
+    """시장 지수 목록(55개)은 두 열로 — 세로로 먼저 채우고(왼쪽 1..28, 오른쪽 29..55) 번호 폭을 맞춘다."""
+    from modules import market
+    dict_list = [{'name': n, 'code': c} for n, c in market.ALL_INDICES]
+    n = len(dict_list)
+    rows = -(-n // 2)
+    fmt = lambda i, s: f"[{i+1:>2}] {s['name']}"
+    text = _render_list(monkeypatch, lambda: utils.search_stock_in_list(
+        dict_list, title="시장 지수 목록", display_func=fmt, columns=2))
+    lines = [l for l in text.splitlines() if l.strip().startswith("[")]
+
+    assert len(lines) == rows, "두 열이면 줄 수가 절반(올림)이어야 한다"
+    assert lines[0].startswith(fmt(0, dict_list[0])) and fmt(rows, dict_list[rows]) in lines[0]
+    assert fmt(rows - 1, dict_list[rows - 1]) in lines[-1] and fmt(n - 1, dict_list[n - 1]) in text
+    #  번호 폭이 같아 이름이 같은 칸에서 시작한다([ 1] 과 [10]).
+    assert lines[0].index(dict_list[0]['name']) == lines[9].index(dict_list[9]['name'])
+    #  오른쪽 열도 같은 칸에서 시작한다.
+    from rich.cells import cell_len   # 한글은 두 칸이라 글자 위치가 아니라 화면 칸으로 잰다
+    right = [cell_len(lines[r][:lines[r].index(fmt(rows + r, dict_list[rows + r]))]) for r in range(n - rows)]
+    assert len(set(right)) == 1
+
+
+def test_list_default_is_one_per_line(monkeypatch):
+    """columns 를 주지 않는 다른 목록(종목 등)은 종전처럼 한 줄에 하나다."""
+    items = [{'name': f"종목{i}", 'code': f"{i:06d}"} for i in range(5)]
+    for fn in (utils.search_stock_in_list, utils.select_multiple_from_list):
+        text = _render_list(monkeypatch, lambda: fn(items, title="t"))
+        lines = [l.rstrip() for l in text.splitlines() if l.startswith("[")]
+        assert lines == [f"[{i+1}] 종목{i} ({i:06d})" for i in range(5)]
+
+
+def test_select_multiple_also_takes_columns(monkeypatch):
+    """일괄 차트의 지수 고르기(select_multiple_from_list)도 같은 두 열 배치를 쓴다."""
+    items = [{'name': f"지수{i}", 'code': str(i)} for i in range(5)]
+    text = _render_list(monkeypatch, lambda: utils.select_multiple_from_list(
+        items, title="t", display_func=lambda i, s: f"[{i+1:>2}] {s['name']}", columns=2))
+    lines = [l.rstrip() for l in text.splitlines() if l.startswith("[")]
+    assert len(lines) == 3 and "[ 4] 지수3" in lines[0] and lines[2] == "[ 3] 지수2"

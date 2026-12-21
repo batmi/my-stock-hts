@@ -1787,7 +1787,8 @@ def show_market_indices(interval=0):
                     idx, item = utils.search_stock_in_list(
                         dict_list, 
                         title="개별 지수 분석 대상 선택",
-                        display_func=lambda i, s: f"[{i+1}] {s['name']}"
+                        display_func=lambda i, s: f"[{i+1:>2}] {s['name']}",
+                        columns=2
                     )
                     if item:
                         target_name, target_code = item['name'], item['code']

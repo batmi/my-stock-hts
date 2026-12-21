@@ -430,22 +430,43 @@ def format_order_no(odno):
         return s[-10:]
     return s
 
-def search_stock_in_list(stock_list, title="종목 선택", display_func=None, hide_list=False, number_only=False):
+def _print_list_columns(lines, columns=1):
+    """목록 줄을 columns 열로 찍는다 — 세로로 먼저 채운다(왼쪽 열 1..n, 이어서 오른쪽 열).
+
+    1이면 종전처럼 한 줄에 하나. 긴 목록(시장 지수 55개)이 한 화면을 넘어 위로 밀려 올라가던 것을 줄인다.
+    """
+    if columns <= 1:
+        for line in lines:
+            config.console.print(line)
+        return
+    rows = -(-len(lines) // columns)
+    grid = Table.grid(padding=(0, 3))
+    for _ in range(columns):
+        grid.add_column(no_wrap=True)
+    for r in range(rows):
+        grid.add_row(*[lines[c * rows + r] if c * rows + r < len(lines) else "" for c in range(columns)])
+    config.console.print(grid)
+
+def search_stock_in_list(stock_list, title="종목 선택", display_func=None, hide_list=False, number_only=False,
+                         columns=1):
     """리스트에서 종목을 번호, 이름, 코드로 검색하여 선택하는 통합 헬퍼 함수.
-    number_only=True 이면 검색 없이 번호 선택만 허용한다(정정/취소 주문 선택 등)."""
+    number_only=True 이면 검색 없이 번호 선택만 허용한다(정정/취소 주문 선택 등).
+    columns 는 목록을 몇 열로 찍을지(_print_list_columns) — 이름이 짧은 긴 목록에만 쓴다."""
     current_list = stock_list
     while True:
         if title and not hide_list:
             config.console.print(f"[bold]{title}[/bold]")
 
         if not hide_list:
+            lines = []
             for i, s in enumerate(current_list):
                 if display_func:
-                    config.console.print(display_func(i, s))
+                    lines.append(display_func(i, s))
                 else:
                     name = s.get('name', 'Unknown')
                     code = s.get('code', 'Unknown')
-                    config.console.print(f"[{i+1}] {name} ({code})")
+                    lines.append(f"[{i+1}] {name} ({code})")
+            _print_list_columns(lines, columns)
             config.console.print()
 
         prompt_msg = ("번호 선택 [dim](이전: b, 메인: q)[/dim]" if number_only
@@ -534,21 +555,20 @@ def parse_multi_selection(text, n):
     return picked
 
 
-def select_multiple_from_list(stock_list, title="종목 선택", display_func=None):
+def select_multiple_from_list(stock_list, title="종목 선택", display_func=None, columns=1):
     """리스트에서 여러 종목을 고른다. 고른 항목 리스트, 취소(b/q)면 None.
 
     번호 문법(parse_multi_selection)과 검색을 함께 받는다. 검색 결과가 여러 개면 그 결과
     목록에서 다시 번호(또는 all)로 고른다. 결과가 하나면 바로 그 종목을 돌려준다.
+    columns 는 search_stock_in_list 와 같다.
     """
     current_list = stock_list
     while True:
         if title:
             config.console.print(f"[bold]{title}[/bold]")
-        for i, s in enumerate(current_list):
-            if display_func:
-                config.console.print(display_func(i, s))
-            else:
-                config.console.print(f"[{i+1}] {s.get('name', 'Unknown')} ({s.get('code', 'Unknown')})")
+        _print_list_columns([display_func(i, s) if display_func
+                             else f"[{i+1}] {s.get('name', 'Unknown')} ({s.get('code', 'Unknown')})"
+                             for i, s in enumerate(current_list)], columns)
         config.console.print()
 
         sel = Prompt.ask("번호 선택 [dim](예: 1,3,5-8 · all)[/dim] 또는 종목명·코드 검색 "
@@ -636,7 +656,7 @@ def select_stock_for_chart():
         from modules import market   # 지연 임포트 — 통합 지수 목록은 도메인 계층 소유다
         indices_list = market.ALL_INDICES
         dict_list = [{'name': n, 'code': c} for n, c in indices_list]
-        idx, item = search_stock_in_list(dict_list, title="시장 지수 목록", display_func=lambda i, s: f"[{i+1}] {s.get('name', 'Unknown')}")
+        idx, item = search_stock_in_list(dict_list, title="시장 지수 목록", display_func=lambda i, s: f"[{i+1:>2}] {s.get('name', 'Unknown')}", columns=2)
         if item:
             context.USER_ACTION_BREADCRUMB.append(f"[지수선택] {item['name']}")
             return item['code'], item['name'], True
