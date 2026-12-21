@@ -117,6 +117,7 @@ def get_domestic_index_chart(code):
             fetch_failed = False
             current_end_date = today
             retry_count = 0
+            net_retries = 0
             while len(all_items) < 300 and retry_count < 10:
                 params = {
                     "FID_COND_MRKT_DIV_CODE": "U",
@@ -140,6 +141,13 @@ def get_domestic_index_chart(code):
                 elif data.get('msg_cd') == 'EGW00201':
                     time.sleep(0.5)
                     retry_count += 1
+                elif data.get('msg_cd') == 'NETERR' and net_retries < 2:
+                    #  [2026-12-21] retries=0 이라 서버가 유휴 연결을 끊은 것(RemoteDisconnected)
+                    #   한 번에 페이지를 버리고 150봉 반쪽이 됐다. 그 끊김은 다시 보내면 성공한다
+                    #   (http._CONNECTION_DROP_MARKS). 진짜 장애면 타임아웃이 쌓이니 2번까지만.
+                    net_retries += 1
+                    retry_count += 1
+                    time.sleep(0.2)
                 else:
                     if not all_items and log_fail:
                         logger.warning(f"[API] 지수({code}) 조회 실패: {data.get('msg1')} (Code: {data.get('msg_cd')})")

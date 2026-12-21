@@ -719,7 +719,11 @@ class ThrottledSession(requests.Session):
                     continue
                 
                 # [수정] 최종 실패 시 로그 출력 및 마지막 응답/예외 반환
-                logger.error(f"⚠️ API 요청 최종 실패. 사유: {str(e)}")
+                #  [2026-12-21] TR 을 붙인다 — 초당 한도 거부는 사유에 URL 이 없어, 어느 조회가
+                #   끝내 실패했는지 로그로 가릴 수 없었다. 'API 요청 최종 실패' 문구는 그대로 둔다
+                #   (tools/pi_weekly_check 가 그 문구로 센다).
+                tr_tag = f" [TR {req_tr_id}]" if req_tr_id else ""
+                logger.error(f"⚠️ API 요청 최종 실패{tr_tag}. 사유: {str(e)}")
                 if response is not None:
                     return response
                 raise e
