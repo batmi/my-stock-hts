@@ -252,7 +252,7 @@ def test_reset_frees_paper_account_restrictions(paper, monkeypatch, tmp_path):
     monkeypatch.setattr(config.session, 'is_toss', False, raising=False)
 
     auto_trade.add_restricted_stock('018260', '삼성SDS', '수동매매', cano='PAPER', acnt='')
-    auto_trade.add_restricted_stock('005930', '삼성전자', '수동매매', cano='44048158', acnt='01')
+    auto_trade.add_restricted_stock('005930', '삼성전자', '수동매매', cano='70002222', acnt='01')
     auto_trade.add_restricted_stock('042660', '한화오션', '수동매매')  # 전 계좌 공통
 
     paper.reset(1_000_000)
@@ -260,7 +260,7 @@ def test_reset_frees_paper_account_restrictions(paper, monkeypatch, tmp_path):
     data = auto_trade.load_restricted_stocks()
     assert '018260' not in data, "가상 계좌 제한이 남았다"
     assert 'PAPER-' not in str(data)
-    assert '44048158-01' in data['005930']['accounts'], "실계좌 제한을 지웠다"
+    assert '70002222-01' in data['005930']['accounts'], "실계좌 제한을 지웠다"
     assert data['042660']['memo'] == '수동매매', "전 계좌 공통 제한을 지웠다"
 
 
@@ -280,13 +280,13 @@ def test_reset_clears_only_paper_daily_baseline(paper, monkeypatch, tmp_path):
         monkeypatch.setattr(config.session, attr, val, raising=False)
     monkeypatch.setattr(at_common, 'DAILY_STATE_FILE', str(state))
     jsonio.save_json(str(state), {"date": "2026-08-05",
-                                  "accounts": {"PAPER-": 5_000_000, "44048158-01": 10027}})
+                                  "accounts": {"PAPER-": 5_000_000, "70002222-01": 10027}})
 
     paper.reset(1_000_000)
 
     left = (jsonio.load_json(str(state), default={}) or {}).get("accounts", {})
     assert "PAPER-" not in left, "가상 계좌 기준선이 남았다"
-    assert left.get("44048158-01") == 10027, "실계좌 기준선을 지웠다"
+    assert left.get("70002222-01") == 10027, "실계좌 기준선을 지웠다"
     assert paper.get_seed() == 1_000_000
 
 

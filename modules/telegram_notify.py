@@ -249,7 +249,7 @@ def send_telegram_message(message, reply_markup=None, is_urgent=False, sync=Fals
         
         # [추가] 화면 디버그 로그 (요청)
         if context.is_screen_output_allowed() and config.SCREEN_DEBUG_LEVEL in ["TRACE", "DEBUG"]:
-            config.console.print(f"[dim cyan][TRACE] REQ (TELEGRAM) | POST {url}[/dim cyan]")
+            config.console.print(f"[dim cyan][TRACE] REQ (TELEGRAM) | POST {config.mask_sensitive(url)}[/dim cyan]")
             if config.SCREEN_DEBUG_LEVEL == "DEBUG":
                 config.console.print(f"[dim cyan]  > Message: {message.replace(chr(10), ' ')}[/dim cyan]")
 

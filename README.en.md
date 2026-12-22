@@ -256,6 +256,7 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -r requirements-dev.txt   # for development and tests
 python tools/core_checks.py           # fast core checks (decision/order/config invariants, DB schema, auto-trading cycle replay, ~20s) — run before every commit
+python tools/check_secrets.py --install # install git hooks that block commits containing keys or account numbers (once per machine)
 python -m pytest                      # full regression suite (includes clock-dependent tests; run when needed)
 
 # 4) Run
@@ -595,7 +596,7 @@ my-stock-hts/
 │   ├── journal_sync.py     # Trading journal sync (outbox)
 │   └── prompts.py          # AI prompt templates
 │
-├── tools/                  # Diagnostics and utilities (136 files)
+├── tools/                  # Diagnostics and utilities (137 files)
 │   ├── web_server.py       #   Thin CLI to serve the chart gallery standalone (logic lives in web_dashboard)
 │   ├── hts_watchdog.py     #   Process watchdog (cron) — alerts only, no restarts
 │   ├── pi_weekly_check.py  #   Weekly check of a copied DB + logs — read-only

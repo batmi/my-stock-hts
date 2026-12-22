@@ -1,6 +1,6 @@
 """프로그램이 꺼져 있던 사이의 입출금을 스스로 되찾는가.
 
-[이 파일도 실사고에서 나왔다] 2026-08-31, 실계좌 44048158-01.
+[이 파일도 실사고에서 나왔다] 2026-08-31, 실계좌 70002222-01.
 프로그램이 꺼져 있던 7/28~8/4 사이에 약 1만원이 빠졌다. 장중 감지(_monitor_account_status)는
 '그날 기준 원금이 잡힌 뒤'의 변화만 보므로 이 출금은 잴 주체가 없었고, net_transfer 가
 비어 있으니 get_max_daily_asset 의 환산도 일어나지 않았다. 07-27의 10,027원이 90일 룩백의
@@ -26,7 +26,7 @@ import config
 from modules.auto_trade import AutoTrader
 from modules.db_manager import DBManager
 
-ACC = "44048158-01"
+ACC = "70002222-01"
 
 
 def _d(days_ago):

@@ -194,12 +194,12 @@ def test_apply_pins_the_account_context(monkeypatch):
                             getattr(context.trade_context, 'use_auto_account', False)) or True)
     # AccountContext는 모의투자에서 의도적으로 무동작이다(계좌가 하나뿐). 수동/자동이
     # 갈리는 실전(mode 2) 조건을 만들어야 이 가드가 실제로 검증된다.
-    monkeypatch.setattr(hb.config.session, 'auto_cano', "44048158", raising=False)
-    monkeypatch.setattr(hb.config.session, 'cano', "68029263", raising=False)
+    monkeypatch.setattr(hb.config.session, 'auto_cano', "70002222", raising=False)
+    monkeypatch.setattr(hb.config.session, 'cano', "70001111", raising=False)
 
     plans = [{'code': '005930', 'name': '삼성전자', 'qty': 10, 'missing': 0, 'already': 0,
               'records': hb.build_records([_tx("20260728", True, 10, odno="X1")])}]
-    hb.apply(plans, cano="44048158")
+    hb.apply(plans, cano="70002222")
     assert seen == [True], "자동 계좌로 기록해야 하는데 컨텍스트가 서지 않았다"
 
 
@@ -607,8 +607,8 @@ def test_toss_external_buy_is_recorded_and_restricted(toss_session, monkeypatch)
     기록하고, 거래 계좌 = 자동매매 계좌이므로 제한 종목으로도 올려야 한다."""
     import api as api_mod
 
-    monkeypatch.setattr(config.session, 'cano', "18901501685", raising=False)
-    monkeypatch.setattr(config.session, 'auto_cano', "18901501685", raising=False)
+    monkeypatch.setattr(config.session, 'cano', "77701234567", raising=False)
+    monkeypatch.setattr(config.session, 'auto_cano', "77701234567", raising=False)
     monkeypatch.setattr(api_mod.toss_api, 'get_orders', lambda **k: {
         'orders': [_toss_order("Xi6UXg", "BUY", 8, "2026-10-13T09:05:55.987+09:00")],
         'hasNext': False})
@@ -621,8 +621,8 @@ def test_toss_external_buy_is_recorded_and_restricted(toss_session, monkeypatch)
     monkeypatch.setattr(hb, '_restrict_external_buys',
                         lambda codes, c, a: restricted.extend(sorted(codes)) or [x[0] for x in sorted(codes)])
 
-    res = hb.sync_account("18901501685", "", holdings=[_holding(qty=8)],
-                          register_restrictions=hb.is_system_account("18901501685"))
+    res = hb.sync_account("77701234567", "", holdings=[_holding(qty=8)],
+                          register_restrictions=hb.is_system_account("77701234567"))
     assert res['error'] is None and res['written'] == 1 and res['partial'] == []
     args, kwargs = written[0]
     assert args[:6] == ("매수(외부)", "005930", "삼성전자", 8, "240500", "Xi6UXg")

@@ -17,7 +17,7 @@ import config
 from modules import auto_trade
 from modules.auto_trade import common
 
-AUTO = ("44048158", "01")
+AUTO = ("70002222", "01")
 CODE, NAME = "005930", "삼성전자"
 
 

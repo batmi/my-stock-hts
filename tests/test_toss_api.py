@@ -1852,12 +1852,12 @@ def test_toss_mode_syncs_auto_account():
     import os
     from core.session import SessionManager
     sm = SessionManager()
-    with patch.dict(os.environ, {"TOSS_ACC_NUM": "18901501685",
+    with patch.dict(os.environ, {"TOSS_ACC_NUM": "77701234567",
                                  "TOSS_APP_KEY": "k", "TOSS_APP_SECRET": "s"}):
         sm.initialize(mode='3')
     try:
         assert sm.is_toss is True
-        assert sm.cano == "18901501685"
+        assert sm.cano == "77701234567"
         # auto_cano == cano 여야 auto_cano 기반 자동매매 분기가 토스 계좌를 가리킨다
         assert sm.auto_cano == sm.cano
         assert sm.auto_acnt_prdt_cd == sm.acnt_prdt_cd

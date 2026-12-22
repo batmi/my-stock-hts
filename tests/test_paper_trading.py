@@ -441,14 +441,14 @@ def test_paper_footer_shows_virt_account(paper, monkeypatch):
     for attr, val in (('cano', 'PAPER'), ('acnt_prdt_cd', ''),
                       ('auto_cano', 'PAPER'), ('auto_acnt_prdt_cd', ''),
                       ('is_toss', False),
-                      ('virt_cano', '43486025'), ('virt_acnt_prdt_cd', '01')):
+                      ('virt_cano', '70003333'), ('virt_acnt_prdt_cd', '01')):
         monkeypatch.setattr(config.session, attr, val, raising=False)
 
     _prev = getattr(context.trade_context, 'use_auto_account', False)
     try:
         for auto in (True, False):
             context.trade_context.use_auto_account = auto
-            assert telegram_notify._get_telegram_footer() == "[TEST | PAPER 43486025-01]"
+            assert telegram_notify._get_telegram_footer() == "[TEST | PAPER 70003333-01]"
 
         # VIRT_ACC_NUM 미설정이면 번호 없이 라벨만 남는다(종전 표기와 같다).
         monkeypatch.setattr(config.session, 'virt_cano', '', raising=False)

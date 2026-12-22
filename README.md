@@ -255,6 +255,7 @@ source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 pip install -r requirements-dev.txt   # 개발·테스트까지 할 경우
 python tools/core_checks.py           # 빠른 핵심 검사(판단·주문·설정 불변식·DB 스키마·자동매매 주기 재생, 약 20초) — 커밋 전에 돌린다
+python tools/check_secrets.py --install # 키·계좌번호가 든 커밋을 막는 git 훅 설치(기기마다 한 번)
 python -m pytest                      # 전체 회귀 검사(시간 의존 테스트 포함, 필요할 때)
 
 # 4) 실행
@@ -594,7 +595,7 @@ my-stock-hts/
 │   ├── journal_sync.py     # 매매일지 웹서버 연동 (Outbox)
 │   └── prompts.py          # AI 프롬프트 템플릿
 │
-├── tools/                  # 진단·검증 도구 (136개)
+├── tools/                  # 진단·검증 도구 (137개)
 │   ├── web_server.py       #   차트 갤러리를 단독으로 띄우는 얇은 CLI (로직은 web_dashboard)
 │   ├── hts_watchdog.py     #   프로세스 중단 감시 (cron) — 알림만, 재기동 없음
 │   ├── pi_weekly_check.py  #   운용 사본(DB·로그) 주간 점검 — 읽기 전용

@@ -29,7 +29,7 @@ def monitor():
 
 
 def _order(qty=10, condition='PRICE_BELOW', market='KR'):
-    return {'id': 1, 'cano': '44048158', 'acnt': '01', 'code': '005930', 'name': '삼성전자',
+    return {'id': 1, 'cano': '70002222', 'acnt': '01', 'code': '005930', 'name': '삼성전자',
             'market': market, 'order_type': 'sell', 'qty': qty, 'order_price': 70000,
             'condition_type': condition}
 

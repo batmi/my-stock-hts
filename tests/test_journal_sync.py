@@ -384,7 +384,7 @@ def test_is_system_helper_maps_every_origin():
 
 # ── 봇 인스턴스 식별 ──────────────────────────────────────────────────
 
-def _set_mode(monkeypatch, *, toss=False, cano='68029263', auto=''):
+def _set_mode(monkeypatch, *, toss=False, cano='70001111', auto=''):
     monkeypatch.setattr(config.session, 'is_toss', toss, raising=False)
     monkeypatch.setattr(config.session, 'cano', cano)
     monkeypatch.setattr(config.session, 'auto_cano', auto, raising=False)
@@ -394,7 +394,7 @@ def test_bot_id_defaults_to_source(db, monkeypatch):
     monkeypatch.setattr(config, 'JOURNAL_SOURCE', 'raspi', raising=False)
     monkeypatch.setattr(config, 'JOURNAL_BOT_ID', '', raising=False)
     _set_mode(monkeypatch)
-    assert journal_sync._bot_id() == 'raspi:real:68029263'
+    assert journal_sync._bot_id() == 'raspi:real:70001111'
 
 
 def test_bot_id_override_is_used_as_prefix(db, monkeypatch):
@@ -415,9 +415,9 @@ def test_bot_id_differs_per_mode_on_one_machine(db, monkeypatch):
     monkeypatch.setattr(config, 'JOURNAL_SOURCE', 'raspi', raising=False)
     monkeypatch.setattr(config, 'JOURNAL_BOT_ID', '', raising=False)
 
-    _set_mode(monkeypatch, cano='68029263', auto='44048158')
+    _set_mode(monkeypatch, cano='70001111', auto='70002222')
     real = journal_sync._bot_id()
-    _set_mode(monkeypatch, toss=True, cano='189-01-501685')
+    _set_mode(monkeypatch, toss=True, cano='777-01-234567')
     toss = journal_sync._bot_id()
 
     assert len({real, toss}) == 2
@@ -426,19 +426,19 @@ def test_bot_id_differs_per_mode_on_one_machine(db, monkeypatch):
 def test_bot_id_stays_within_length_limit_without_losing_the_discriminator(db, monkeypatch):
     """상한을 뒤에서 자르면 구분자가 날아가 충돌이 되살아난다 — 접두어 쪽을 깎는다."""
     monkeypatch.setattr(config, 'JOURNAL_BOT_ID', 'x' * 200, raising=False)
-    _set_mode(monkeypatch, cano='68029263')
+    _set_mode(monkeypatch, cano='70001111')
     bot_id = journal_sync._bot_id()
     assert len(bot_id) <= 64
-    assert bot_id.endswith(':real:68029263')
+    assert bot_id.endswith(':real:70001111')
 
 
 def test_bot_label_shows_the_auto_trading_account_too(db, monkeypatch):
     """한투 실전은 거래 계좌와 자동매매 계좌가 다르다 — 둘 다 보여야 한다."""
     monkeypatch.setattr(config, 'JOURNAL_BOT_LABEL', '', raising=False)
-    _set_mode(monkeypatch, cano='68029263', auto='44048158')
+    _set_mode(monkeypatch, cano='70001111', auto='70002222')
     monkeypatch.setattr(config.session, 'auto_acnt_prdt_cd', '01', raising=False)
     label = journal_sync._bot_label()
-    assert '68029263-01' in label and '44048158-01' in label
+    assert '70001111-01' in label and '70002222-01' in label
 
 
 def test_bot_label_keeps_the_account_product_code(db, monkeypatch):
@@ -451,10 +451,10 @@ def test_bot_label_keeps_the_account_product_code(db, monkeypatch):
 def test_bot_label_omits_auto_account_when_it_is_the_same(db, monkeypatch):
     """토스는 단일 계좌라 같은 번호를 두 번 적을 이유가 없다."""
     monkeypatch.setattr(config, 'JOURNAL_BOT_LABEL', '', raising=False)
-    _set_mode(monkeypatch, toss=True, cano='189-01-501685', auto='189-01-501685')
+    _set_mode(monkeypatch, toss=True, cano='777-01-234567', auto='777-01-234567')
     monkeypatch.setattr(config.session, 'acnt_prdt_cd', '')
     monkeypatch.setattr(config.session, 'auto_acnt_prdt_cd', '', raising=False)
-    assert journal_sync._bot_label() == '토스 189-01-501685'
+    assert journal_sync._bot_label() == '토스 777-01-234567'
 
 
 def test_ping_carries_bot_identity(db, monkeypatch):
@@ -462,12 +462,12 @@ def test_ping_carries_bot_identity(db, monkeypatch):
     한 봇의 죽음이 다른 봇 Ping 에 가려지고, 재동기화도 엉뚱한 봇이 채간다."""
     monkeypatch.setattr(config, 'JOURNAL_BOT_ID', 'raspi', raising=False)
     monkeypatch.setattr(config, 'JOURNAL_BOT_LABEL', '', raising=False)
-    _set_mode(monkeypatch, cano='68029263')
+    _set_mode(monkeypatch, cano='70001111')
     calls = _patch_transport(monkeypatch, _FakeResponse(200, {'status': 'success'}))
 
     assert journal_sync.ping('running') is True
     body = calls[0][2]
-    assert body['botId'] == 'raspi:real:68029263'
+    assert body['botId'] == 'raspi:real:70001111'
     assert body['label']          # 표시명이 비면 웹 목록에서 어느 봇인지 알 수 없다
 
 

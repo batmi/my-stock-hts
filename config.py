@@ -3118,7 +3118,7 @@ JOURNAL_API_URL = os.getenv("JOURNAL_API_URL", "")   # 예: https://memo.example
 JOURNAL_API_KEY = os.getenv("JOURNAL_API_KEY", "")   # 웹 대시보드 설정에서 발급 (skm_...)
 JOURNAL_SOURCE = os.getenv("JOURNAL_SOURCE", "my-stock-hts")  # 서버 측 동기화 스코프 식별자
 # 봇 인스턴스 식별자의 **접두어**(설치 단위 이름). 비우면 JOURNAL_SOURCE 를 쓴다.
-#  실제 botId 는 여기에 운용 모드·계좌가 붙는다(`{접두어}:real:68029263` 형태).
+#  실제 botId 는 여기에 운용 모드·계좌가 붙는다(`{접두어}:real:70001111` 형태).
 #  모드는 `--mode` CLI 인자라 환경변수로는 구분되지 않기 때문이다 — 같은 기기에서
 #  ~/.htsrc 하나로 가상·실전·토스를 함께 돌리면 이 값이 셋 다 같아져, 세 인스턴스가
 #  서버의 같은 칸을 덮어써 웹 목록에서 봇 하나가 통째로 사라진다.
@@ -3816,14 +3816,21 @@ _SENSITIVE_PATTERNS = [
     (re.compile(r'(Bearer\s+)[A-Za-z0-9._\-]+'), r'\1***MASKED***'),
     # 계좌번호 — 쿼리스트링 형태. 뒤 4자리만 남긴다
     (re.compile(r'(CANO=)\d+(\d{4})', re.IGNORECASE), r'\1****\2'),
-    # 계좌번호 — JSON 본문 형태
-    (re.compile(r'("CANO"\s*:\s*")\d+(\d{4})"'), r'\1****\2"'),
+    # 계좌번호 — JSON 본문·파이썬 dict 형태
+    (re.compile(r'''(["']CANO["']\s*:\s*["'])\d+(\d{4})(?=["'])''', re.IGNORECASE), r'\1****\2'),
+    # 인증키 — JSON 본문·파이썬 dict 형태(요청 본문·헤더를 통째로 찍는 자리)
+    (re.compile(r'''(["'](?:appkey|appsecret|app_key|app_secret|secretkey|client_secret|api_key|x-api-key|'''
+                r'''approval_key|access_token|refresh_token|token)["']\s*:\s*["'])[^"']+''',
+                re.IGNORECASE), r'\1***MASKED***'),
+    # 텔레그램 봇 토큰 — 쿼리가 아니라 URL 경로에 실린다(/bot<토큰>/sendMessage)
+    (re.compile(r'(/bot)\d+:[A-Za-z0-9_\-]+'), r'\1***MASKED***'),
 ]
 
 # 정규식을 돌리기 전 값싼 사전 검사. 라즈베리파이에서 DEBUG 로그를 켜면 이 필터가
 #  모든 레코드를 지나므로, 대다수인 '민감정보 없는 줄'을 문자열 검색으로 먼저 걷어낸다.
-_SENSITIVE_HINTS = ("crtfc_key", "CANO", "cano=", "Bearer ", "appkey", "appsecret",
-                    "app_key", "app_secret", "api_key", "token=", "secret=")
+#  소문자로 적는다 — 패턴이 대소문자를 가리지 않으므로 검사도 소문자로 맞춘 문자열에서 한다.
+_SENSITIVE_HINTS = ("crtfc_key", "cano", "bearer ", "appkey", "app_key", "secret",
+                    "api_key", "api-key", "approval_key", "token", "/bot")
 
 
 def mask_sensitive(text):
@@ -3831,7 +3838,8 @@ def mask_sensitive(text):
     if not text:
         return text
     try:
-        if not any(h in text for h in _SENSITIVE_HINTS):
+        low = text.lower()
+        if not any(h in low for h in _SENSITIVE_HINTS):
             return text
         for pattern, repl in _SENSITIVE_PATTERNS:
             text = pattern.sub(repl, text)

@@ -324,7 +324,9 @@ def _send_telegram(text):
             return False, f"HTTP {r.status_code}: {r.text[:200]}"
         return True, ""
     except Exception as e:
-        return False, str(e)
+        #  requests 의 접속 오류 문구는 URL(=봇 토큰)을 통째로 담는다. 감시자는 config 를 부르지 않아
+        #   로그 필터가 없으므로 여기서 가린다.
+        return False, str(e).replace(token, "***MASKED***")
 
 
 def _load_alert_state():

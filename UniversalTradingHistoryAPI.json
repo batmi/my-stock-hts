@@ -124,7 +124,7 @@
                   "label": {
                     "type": "string",
                     "maxLength": 60,
-                    "description": "웹 화면에 표시할 이름 (예: `실전 68029263`). 생략하면 botId 를 그대로 보여줍니다."
+                    "description": "웹 화면에 표시할 이름 (예: `실전 70001111`). 생략하면 botId 를 그대로 보여줍니다."
                   },
                   "message": { "type": "string", "maxLength": 500 },
                   "version": { "type": "string", "description": "봇 버전", "maxLength": 50 },

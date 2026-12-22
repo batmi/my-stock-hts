@@ -19,7 +19,7 @@ MAX_WIDTH = 135
 
 
 def _order(oid, name, code, ct, tp, qty, op, otype='sell', mkt='KR',
-           curr=17100.0, gap='-1.52%', exp='20261006', cano='68029263'):
+           curr=17100.0, gap='-1.52%', exp='20261006', cano='70001111'):
     return {'id': oid, 'name': name, 'code': code, 'condition_type': ct,
             'target_price': tp, 'target_time': '', 'composite_json': None,
             'order_type': otype, 'order_price': op, 'qty': qty, 'market': mkt,
@@ -67,14 +67,14 @@ def test_한_종목은_한_줄로_출력된다():
 def test_다계좌_컬럼이_붙어도_한_줄을_지킨다():
     """계좌 열은 여러 계좌에 예약이 걸릴 때만 뜬다 — 가장 넓은 경우다."""
     rows = [dict(r) for r in _ROWS]
-    rows[1]['cano'] = '44048158'
+    rows[1]['cano'] = '70002222'
     lines, _ = _render(rows)
     assert len(_body(lines)) == len(rows), "계좌 열이 붙자 줄이 접혔다:\n" + "\n".join(lines)
 
 
 def test_표_폭이_상한_135열을_넘지_않는다():
     rows = [dict(r) for r in _ROWS]
-    rows[1]['cano'] = '44048158'          # 계좌 열까지 띄운 최대 폭
+    rows[1]['cano'] = '70002222'          # 계좌 열까지 띄운 최대 폭
     _, width = _render(rows, width=400)   # 넉넉한 화면에서 자연폭을 잰다
     assert width <= MAX_WIDTH, f"표 폭 {width}열 — 상한 {MAX_WIDTH}열을 넘었다"
 

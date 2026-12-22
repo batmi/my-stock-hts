@@ -19,7 +19,7 @@ from unittest.mock import patch, MagicMock
 
 from modules.auto_trade import common as at_common
 
-CODE, CANO, ACNT = "005930", "44048158", "01"
+CODE, CANO, ACNT = "005930", "70002222", "01"
 
 #  conftest 의 autouse fixture(block_buy_restriction_cleanup_thread)가 이 함수를 통째로
 #  무력화한다 — 다른 테스트에서 데몬 스레드가 살아남아 실제 서버로 잔고를 폴링하기 때문이다.

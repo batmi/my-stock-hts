@@ -1613,7 +1613,7 @@ class TraderReportingMixin:
                 start_dt = self.trade_records[0]['time'][:10] if self.trade_records else end_dt
                 
             if target_account:
-                # 토스 계좌번호엔 '-'가 여러 개라(예: 189-01-501685-) 마지막 '-' 기준으로 분리
+                # 토스 계좌번호엔 '-'가 여러 개라(예: 777-01-234567-) 마지막 '-' 기준으로 분리
                 target_cano, acnt = target_account.rsplit('-', 1)
             else:
                 target_cano = config.session.auto_cano

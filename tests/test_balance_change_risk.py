@@ -26,7 +26,7 @@ import config
 from modules.auto_trade import common as at_common
 from modules.auto_trade import AutoTrader
 
-ACC = "44048158-01"
+ACC = "70002222-01"
 
 
 @pytest.fixture

@@ -19,8 +19,8 @@ import config
 from modules import auto_trade
 from modules.auto_trade import common
 
-MANUAL = ("68029263", "01")     # REAL_ACC_NUM 계열(운용자 수동 계좌)
-AUTO = ("44048158", "01")       # AUTO_ACC_NUM 계열(시스템 트레이딩 계좌)
+MANUAL = ("70001111", "01")     # REAL_ACC_NUM 계열(운용자 수동 계좌)
+AUTO = ("70002222", "01")       # AUTO_ACC_NUM 계열(시스템 트레이딩 계좌)
 CODE, NAME = "005930", "삼성전자"
 
 

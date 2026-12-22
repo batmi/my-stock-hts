@@ -67,11 +67,11 @@ def test_toss_mode_shows_single_account(session_snapshot):
     """
     s = session_snapshot
     s.is_toss, s.is_paper = True, False
-    s.cano, s.acnt_prdt_cd = "18901501685", ""
+    s.cano, s.acnt_prdt_cd = "77701234567", ""
     s.auto_cano, s.auto_acnt_prdt_cd = s.cano, s.acnt_prdt_cd
 
     targets = account._display_account_targets()
-    assert targets == [("18901501685", "", "토스증권")], targets
+    assert targets == [("77701234567", "", "토스증권")], targets
 
 
 def test_paper_mode_shows_single_virtual_account(session_snapshot):
@@ -114,7 +114,7 @@ def test_deposit_balance_prints_one_panel_in_toss(mock_status, session_snapshot)
     """자산 현황(메뉴 9)도 토스에서 한 번만 조회한다."""
     s = session_snapshot
     s.is_toss, s.is_paper = True, False
-    s.cano, s.acnt_prdt_cd = "18901501685", ""
+    s.cano, s.acnt_prdt_cd = "77701234567", ""
     s.auto_cano, s.auto_acnt_prdt_cd = s.cano, s.acnt_prdt_cd
 
     with patch('config.console.print'), patch('modules.account.time.sleep'):

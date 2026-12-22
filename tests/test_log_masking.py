@@ -29,26 +29,26 @@ def test_dart_auth_key_is_masked():
     """실제로 로그에 남아 있던 형태 그대로."""
     line = ("[DART] company.json 호출 오류: HTTPSConnectionPool(host='opendart.fss.or.kr', "
             "port=443): Max retries exceeded with url: /api/company.json?corp_code=00302926"
-            "&crtfc_key=0d34ea198258d9e4236b45ac03d8b4483474f485")
+            "&crtfc_key=TEST_DART_KEY_NOT_REAL")
     out = config.mask_sensitive(line)
-    assert "0d34ea198258d9e4236b45ac03d8b4483474f485" not in out
+    assert "TEST_DART_KEY_NOT_REAL" not in out
     assert "***MASKED***" in out
     assert "corp_code=00302926" in out, "진단에 필요한 정보까지 지웠다"
 
 
 def test_account_number_keeps_only_the_last_four():
     """실전은 수동·자동 두 계좌가 돈다 — 어느 쪽인지 모르면 사후 추적이 안 된다."""
-    out = config.mask_sensitive("inquire-balance?CANO=68029263&ACNT_PRDT_CD=01")
-    assert "68029263" not in out
-    assert "CANO=****9263" in out
+    out = config.mask_sensitive("inquire-balance?CANO=70001111&ACNT_PRDT_CD=01")
+    assert "70001111" not in out
+    assert "CANO=****1111" in out
     assert "ACNT_PRDT_CD=01" in out
 
 
 def test_account_number_in_a_json_body_is_masked():
     """ORDER_FAIL 로그는 요청 본문을 통째로 찍는다."""
-    out = config.mask_sensitive('REQ: {"CANO": "68029263", "ACNT_PRDT_CD": "01", "PDNO": "102780"}')
-    assert "68029263" not in out
-    assert '"CANO": "****9263"' in out
+    out = config.mask_sensitive('REQ: {"CANO": "70001111", "ACNT_PRDT_CD": "01", "PDNO": "102780"}')
+    assert "70001111" not in out
+    assert '"CANO": "****1111"' in out
     assert '"PDNO": "102780"' in out
 
 
@@ -64,6 +64,50 @@ def test_credential_query_params_are_masked(key):
     out = config.mask_sensitive(f"https://x.com/a?{key}=SUPERSECRETVALUE&b=1")
     assert "SUPERSECRETVALUE" not in out
     assert "b=1" in out, "뒤따르는 파라미터까지 삼켰다"
+
+
+@pytest.mark.parametrize("line", [
+    'REQ: {"appkey": "SUPERSECRETVALUE", "b": "1"}',
+    "headers={'appsecret': 'SUPERSECRETVALUE', 'b': '1'}",
+    '{"secretkey":"SUPERSECRETVALUE","b":"1"}',
+    '{"approval_key": "SUPERSECRETVALUE", "b": "1"}',
+    '{"access_token": "SUPERSECRETVALUE", "b": "1"}',
+    '{"client_secret": "SUPERSECRETVALUE", "b": "1"}',
+    "{'X-API-Key': 'SUPERSECRETVALUE', 'b': '1'}",
+    "APP_KEY=SUPERSECRETVALUE b=1",
+])
+def test_credentials_in_json_or_dict_form_are_masked(line):
+    """요청 본문·헤더를 통째로 찍는 자리는 쿼리스트링이 아니라 이 모양이다."""
+    out = config.mask_sensitive(line)
+    assert "SUPERSECRETVALUE" not in out
+    assert "b" in out and "1" in out, "옆 필드까지 삼켰다"
+
+
+def test_telegram_bot_token_in_url_is_masked():
+    """텔레그램은 토큰을 쿼리가 아니라 URL 경로에 싣는다."""
+    out = config.mask_sensitive("host='api.telegram.org' Max retries exceeded with url: "
+                                "/bot12345678:SUPER-SECRET_VALUE/getUpdates?offset=1")
+    assert "SUPER-SECRET_VALUE" not in out and "12345678" not in out
+    assert "/getUpdates?offset=1" in out
+
+
+def test_account_number_in_a_python_dict_is_masked():
+    assert config.mask_sensitive("{'CANO': '12345678'}") == "{'CANO': '****5678'}"
+
+
+def test_heartbeat_send_error_hides_the_bot_token(monkeypatch):
+    """감시자는 config 를 부르지 않아 로그 필터가 없다 — 오류 문구를 만드는 자리에서 가려야 한다."""
+    import requests
+    from modules import heartbeat
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "12345678:SUPER-SECRET_VALUE")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
+
+    def _fail(url, **kw):
+        raise requests.exceptions.ConnectionError(f"Max retries exceeded with url: {url}")
+    monkeypatch.setattr(requests, "post", _fail)
+    ok, err = heartbeat._send_telegram("x")
+    assert ok is False
+    assert "SUPER-SECRET_VALUE" not in err and "Max retries exceeded" in err
 
 
 def test_ordinary_lines_are_untouched():
@@ -124,6 +168,7 @@ def test_hint_precheck_matches_every_pattern():
         "?crtfc_key=AAA", "?appkey=AAA", "?appsecret=AAA", "?app_key=AAA",
         "?app_secret=AAA", "?api_key=AAA", "?secret=AAA", "?token=AAA",
         "Bearer AAA", "CANO=12345678", '"CANO": "12345678"',
+        "APPKEY=AAA", '"approval_key": "AAA"', "'x-api-key': 'AAA'", "/bot12345678:AAA/x",
     ]
     for s in samples:
         assert config.mask_sensitive(s) != s, f"사전 검사에서 걸러져 마스킹되지 않았다: {s}"
