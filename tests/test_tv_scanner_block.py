@@ -93,6 +93,21 @@ def test_텔레그램_스캔도_첫_거부에서_멈춘다():
     assert "거부했습니다" in reply and "종목 없음" not in reply
 
 
+def test_거부된_적이_있어도_운용자가_고르면_다시_묻는다(monkeypatch):
+    """2026-12-22 21:24 에 거부된 기억이, 서버가 풀린 21:31 에도 메뉴를 막고 있었다."""
+    ok = lambda: (0, pd.DataFrame())
+    monkeypatch.setattr(tv_scanner, '_blocked_until', tv_scanner.time.time() + 600)
+    q = _query(ok)
+    out = _run_menu(q, ["n"])
+    assert q.get_scanner_data.call_count == 10 and "거부했습니다" not in out
+    # 한 번 성공하면 시세 조회처럼 스스로 도는 자리도 바로 풀린다
+    assert tv_scanner.fetch(lambda: "정상") == "정상"
+
+    monkeypatch.setattr(tv_scanner, '_blocked_until', tv_scanner.time.time() + 600)
+    q, reply = _run_telegram(_query(ok))
+    assert q.get_scanner_data.call_count > 0 and "거부했습니다" not in reply
+
+
 def test_텔레그램은_조회_실패를_종목_없음으로_적지_않는다():
     _, reply = _run_telegram(_query(_http_error(502)))
     assert "종목 없음" not in reply and "조회하지 못했습니다" in reply

@@ -507,7 +507,7 @@ my-stock-hts/
 │   ├── vivid_colors.py     #   Pins the 16 named colours to 256-colour codes (theme-independent)
 │   ├── executors.py        #   Global thread pools (AI, IO, Telegram)
 │   ├── trading_cost.py     #   Single source for fees and taxes
-│   ├── tv_scanner.py       #   Single gateway to the TradingView scanner (pauses 1 hour when refused)
+│   ├── tv_scanner.py       #   Single gateway to the TradingView scanner (pauses automatic lookups for 10 minutes when refused)
 │   ├── trade_tags.py       #   Single source for trade-reason tags (balance screen + Telegram)
 │   ├── code_version.py     #   Commit of the running code (start-up log, heartbeat, /health)
 │   ├── session.py          #   Session, token, and mode management

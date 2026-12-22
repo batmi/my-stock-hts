@@ -506,7 +506,7 @@ my-stock-hts/
 │   ├── vivid_colors.py     #   이름색 16종 → 256색 고정 (터미널 테마 무관)
 │   ├── executors.py        #   전역 스레드 풀 (AI·IO·텔레그램)
 │   ├── trading_cost.py     #   거래비용 산식 단일 소스 (수수료·세금)
-│   ├── tv_scanner.py       #   트레이딩뷰 스캐너 호출 단일 통로 (거부되면 1시간 멈춤)
+│   ├── tv_scanner.py       #   트레이딩뷰 스캐너 호출 단일 통로 (거부되면 자동 조회만 10분 멈춤)
 │   ├── trade_tags.py       #   매매 사유 태그 어휘 단일 소스 (잔고 화면·텔레그램 공유)
 │   ├── code_version.py     #   실행 중인 코드의 커밋 (기동 로그·하트비트·/health 표시)
 │   ├── session.py          #   세션·토큰·모드 관리

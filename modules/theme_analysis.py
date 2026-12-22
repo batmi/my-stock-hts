@@ -1739,7 +1739,7 @@ def _run_tradingview_screener():
                 count, df, query_ok = 0, None, False
                 for attempt in range(3):
                     try:
-                        count, df = tv_scanner.fetch(query.get_scanner_data)
+                        count, df = tv_scanner.fetch(query.get_scanner_data, asked_by_user=True)
                         query_ok = True
                         break
                     except tv_scanner.ScannerBlocked as e:

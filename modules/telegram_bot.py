@@ -557,7 +557,7 @@ class TelegramCommander:
                 count, df = 0, None
                 for attempt in range(3):
                     try:
-                        count, df = tv_scanner.fetch(query.get_scanner_data)
+                        count, df = tv_scanner.fetch(query.get_scanner_data, asked_by_user=True)
                         break
                     except tv_scanner.ScannerBlocked as e:
                         blocked = e
