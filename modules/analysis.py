@@ -30,6 +30,7 @@ import contextlib
 from core import indicators
 from core import utils
 from core import caching
+from core import tv_scanner
 import time
 from datetime import datetime, timedelta
 import urllib.request
@@ -2386,7 +2387,7 @@ def diagnose_stock(target_code=None, target_name=None, target_is_overseas=False)
     try:
         from tradingview_screener import Query, Column
         tv_market = 'america' if is_overseas else 'korea'
-        _, tv_df = Query().set_markets(tv_market).select('Recommend.All', 'dividend_yield_recent').where(Column('name') == code).limit(1).get_scanner_data()
+        _, tv_df = tv_scanner.fetch(lambda: Query().set_markets(tv_market).select('Recommend.All', 'dividend_yield_recent').where(Column('name') == code).limit(1).get_scanner_data())
         if tv_df is not None and not tv_df.empty:
             rating_val = tv_df.iloc[0].get('Recommend.All')
             if pd.notna(rating_val):

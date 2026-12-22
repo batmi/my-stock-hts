@@ -14,6 +14,7 @@ import pandas as pd
 import yfinance as yf
 import config
 from core import constants
+from core import tv_scanner
 
 #  로거 이름은 분해 전(api.py)과 같은 'api' 로 둔다 — 로그 필터·레벨 설정이 이름을 보므로
 #  서브모듈마다 다른 이름을 쓰면 기존 설정이 조용히 빗나간다.
@@ -54,7 +55,7 @@ def get_stock_name_by_code(code, is_overseas):
         # 1. TradingView Screener 우선 조회 (속도 개선)
         try:
             from tradingview_screener import Query, Column
-            count, df = Query().set_markets('america').select('description').where(Column('name') == code).limit(1).get_scanner_data()
+            count, df = tv_scanner.fetch(lambda: Query().set_markets('america').select('description').where(Column('name') == code).limit(1).get_scanner_data())
             if count > 0 and not df.empty:
                 final_name = df.iloc[0]['description']
         except Exception as e:

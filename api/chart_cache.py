@@ -15,6 +15,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 import config
+from core import tv_scanner
 
 #  로거 이름은 분해 전(api.py)과 같은 'api' 로 둔다 — 로그 필터·레벨 설정이 이름을 보므로
 #  서브모듈마다 다른 이름을 쓰면 기존 설정이 조용히 빗나간다.
@@ -656,7 +657,7 @@ def prefetch_multiple_current_prices(codes, is_overseas=False, include_investor=
         tv_success_codes = set()
         try:
             from tradingview_screener import Query
-            _, df = Query().set_markets('america').select('name', 'close', 'change_abs', 'volume', 'High.52Week', 'premarket_close', 'postmarket_close').get_tickers(codes)
+            _, df = tv_scanner.fetch(lambda: Query().set_markets('america').select('name', 'close', 'change_abs', 'volume', 'High.52Week', 'premarket_close', 'postmarket_close').get_tickers(codes))
             
             if df is not None and not df.empty:
                 for _, row in df.iterrows():

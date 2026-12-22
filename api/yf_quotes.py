@@ -13,6 +13,7 @@ import yfinance as yf
 from core import caching
 import config
 from core import context
+from core import tv_scanner
 
 #  로거 이름은 분해 전(api.py)과 같은 'api' 로 둔다 — 로그 필터·레벨 설정이 이름을 보므로
 #  서브모듈마다 다른 이름을 쓰면 기존 설정이 조용히 빗나간다.
@@ -276,7 +277,7 @@ def get_yf_fast_info(code, ttl=60.0):
     if not is_special_ticker:
         try:
             from tradingview_screener import Query, Column
-            _, df = Query().set_markets('america').select('close', 'change_abs', 'volume', 'High.52Week', 'premarket_close', 'postmarket_close').where(Column('name') == code).limit(1).get_scanner_data()
+            _, df = tv_scanner.fetch(lambda: Query().set_markets('america').select('close', 'change_abs', 'volume', 'High.52Week', 'premarket_close', 'postmarket_close').where(Column('name') == code).limit(1).get_scanner_data())
 
             if df is not None and not df.empty:
                 row = df.iloc[0]

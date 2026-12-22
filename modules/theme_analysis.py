@@ -13,6 +13,7 @@ from rich import box
 from rich.prompt import Prompt
 from rich.padding import Padding
 from core import utils
+from core import tv_scanner
 import json
 from core import context # [추가]
 from modules import prompts # [추가] 외부 프롬프트 템플릿 로드
@@ -1667,8 +1668,8 @@ def _run_tradingview_screener():
         import pandas as pd
         from modules import analysis
     except ImportError:
-        config.console.print("\n[red]※ tradingview-screener 라이브러리가 설치되지 않았습니다.[/red]")
-        config.console.print("[dim]명령어: pip install tradingview-screener[/dim]")
+        config.console.print("\n[red]※ 이 기기에서는 트레이딩뷰 종목 검색을 쓸 수 없습니다.[/red]")
+        config.console.print("[dim]필요한 패키지의 배포가 중단됐습니다. 같은 이름의 패키지가 다시 보여도 설치하지 마세요.[/dim]")
         return
 
     menu_items = [
@@ -1711,6 +1712,7 @@ def _run_tradingview_screener():
         # 메뉴 순번 -> 실행할 프리셋 ID들로 전개 (메뉴 1번은 급상승+급하락 2개 프리셋)
         target_ids = [pid for mk in target_choices for pid in SCREENER_MENU_TO_ID[mk]]
         stock_map = {}
+        blocked = None      # 트레이딩뷰가 요청을 거부함 — 남은 프리셋도 똑같이 거부되므로 멈춘다
 
         # [진행 표시] 프리셋마다 진행바를 따로 열고 닫는다 — 하나의 전체 진행바로 묶으면
         #  9개 프리셋이 다 끝날 때까지 아무것도 볼 수 없다. 먼저 조회된 프리셋 결과를
@@ -1737,8 +1739,11 @@ def _run_tradingview_screener():
                 count, df, query_ok = 0, None, False
                 for attempt in range(3):
                     try:
-                        count, df = query.get_scanner_data()
+                        count, df = tv_scanner.fetch(query.get_scanner_data)
                         query_ok = True
+                        break
+                    except tv_scanner.ScannerBlocked as e:
+                        blocked = e
                         break
                     except Exception as e:
                         if "timed out" in str(e).lower() or "timeout" in str(e).lower():
@@ -1753,9 +1758,11 @@ def _run_tradingview_screener():
                             #  검색 결과 연동(개별 종목 분석)까지 건너뛰었다. 실패한 프리셋만
                             #  건너뛰고 계속한다.
                             config.console.print(
-                                f"\n[yellow]⚠️ '{p_name}' 검색 실패 — 건너뜁니다: {e}[/yellow]")
+                                f"\n[yellow]⚠️ '{p_name}' 검색 실패 — 건너뜁니다: {str(e).splitlines()[0] if str(e) else type(e).__name__}[/yellow]")
                             logger.warning(f"Screener preset '{pid}' failed: {e}", exc_info=True)
                             break
+                if blocked:
+                    break
 
                 if df is not None and not df.empty and post_fn is not None:
                     df = post_fn(df)
@@ -1944,6 +1951,11 @@ def _run_tradingview_screener():
                     f"({', '.join(dropped_names[:5])}{' 외' if len(dropped_names) > 5 else ''}) — "
                     f"상장폐지일 수도, 이름 조회가 실패한 것일 수도 있습니다.[/dim]")
 
+
+        if blocked:
+            config.console.print(f"\n[red]⛔ {blocked}[/red]")
+            if not stock_map:
+                return
 
         # 개별 종목 상세 분석 연동
         config.console.print()

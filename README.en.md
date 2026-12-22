@@ -268,6 +268,7 @@ chmod +x run.sh                    # first time only
 ```
 
 - `run.sh` activates the virtual environment and installs dependencies for you. **`requirements.txt` is the single source of truth** for dependencies, and `run.sh` reads that file.
+- The TradingView screener (`tradingview-screener`) and the secondary index/Treasury source (`tvdatafeed`) **disappeared from their distribution sites in December 2026 and were removed from the dependency list.** Menu 6-2 and Telegram `/scan` are unavailable on fresh installs, and on existing installs the search does not work while TradingView refuses the requests.
 - The `holidays` package is **not** silently upgraded at startup — if the holiday calendar changed on every launch, trading-hour decisions would change without anyone noticing. Instead **the app upgrades it in the background every 7 days**, diffs the next 400 days of KR/US/exchange holidays before and after, and **reports any changed dates via Telegram and the log** (the new calendar applies from the next start). No cron is needed; `tools/update_holidays.sh` remains for manual runs.
 - **Days with shifted sessions are table-driven.** On the CSAT day (every session delayed by one hour, regular session 10:00–16:30) and the first trading day of the year (10:00 open) every 09:00/15:30 literal would be wrong, so session phase, trading window, single-price auction breaks (opening and closing), open-delay hold, settled-close baseline, NXT phase and the times printed in session-change alerts all go through one source (`api.krx_session_shift`). The first trading day is computed from the calendar, and **the CSAT date is fetched automatically by the startup check from the KICE schedule (suneung.re.kr)** into `json/krx_session_shift_auto.json` (the stored value is kept when the fetch fails). `config.KRX_SESSION_SHIFT_DAYS` is a manual/offline override layered on top; from October on, the startup check warns if no source knows the current year's CSAT date.
 - **The system timezone must be KST.** Every domestic session and holiday decision trusts local time as KST. If a laptop boots abroad or a Raspberry Pi image runs on UTC, the startup check reports a failure and **the auto-trader's time gate stays closed** (manual menus still work). Run `timedatectl set-timezone Asia/Seoul` (Linux) and restart.
@@ -506,6 +507,7 @@ my-stock-hts/
 │   ├── vivid_colors.py     #   Pins the 16 named colours to 256-colour codes (theme-independent)
 │   ├── executors.py        #   Global thread pools (AI, IO, Telegram)
 │   ├── trading_cost.py     #   Single source for fees and taxes
+│   ├── tv_scanner.py       #   Single gateway to the TradingView scanner (pauses 1 hour when refused)
 │   ├── trade_tags.py       #   Single source for trade-reason tags (balance screen + Telegram)
 │   ├── code_version.py     #   Commit of the running code (start-up log, heartbeat, /health)
 │   ├── session.py          #   Session, token, and mode management

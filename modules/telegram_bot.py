@@ -14,6 +14,7 @@ import api
 from core import utils
 from core import indicators
 from core import trade_tags
+from core import tv_scanner
 from modules import analysis, account, chart, db_manager, auto_trade, market, theme_analysis
 from modules.auto_trade import AutoTrader
 from core.executors import bot_executor
@@ -507,7 +508,7 @@ class TelegramCommander:
             from tradingview_screener import Query, Column
             import pandas as pd
         except ImportError:
-            self._send_reply("⚠️ tradingview-screener 라이브러리가 설치되지 않았습니다. 터미널에서 pip install tradingview-screener 명령어를 실행해주세요.")
+            self._send_reply("⚠️ 이 기기에서는 트레이딩뷰 종목 검색을 쓸 수 없습니다. 필요한 패키지의 배포가 중단됐습니다.")
             return
 
         market = "korea"
@@ -548,6 +549,7 @@ class TelegramCommander:
             final_msg = f"🔎 [TradingView 시장 스캔 결과]\n• 시장: {market_str}\n"
             failed = []     # 건너뛴 프리셋 — 조용히 빠지면 '결과 없음'과 구분되지 않는다
 
+            blocked = None  # 트레이딩뷰가 요청을 거부함 — 남은 조건도 똑같이 거부되므로 멈춘다
             for preset_key, desc in presets:
                 # 공용 빌더로 쿼리/후처리 생성 (메뉴6 종목트렌드분석과 동일 로직)
                 query, post_fn = theme_analysis.build_screener_query(market, tg_to_id[preset_key])
@@ -555,7 +557,10 @@ class TelegramCommander:
                 count, df = 0, None
                 for attempt in range(3):
                     try:
-                        count, df = query.get_scanner_data()
+                        count, df = tv_scanner.fetch(query.get_scanner_data)
+                        break
+                    except tv_scanner.ScannerBlocked as e:
+                        blocked = e
                         break
                     except Exception as e:
                         if "timed out" in str(e).lower() or "timeout" in str(e).lower():
@@ -573,6 +578,8 @@ class TelegramCommander:
                                            exc_info=True)
                             failed.append(desc)
                             break
+                if blocked:
+                    break
 
                 if df is not None and not df.empty and post_fn is not None:
                     df = post_fn(df)
@@ -581,7 +588,10 @@ class TelegramCommander:
                 final_msg += f"\n▶ {desc}{cond_str}\n"
                 if preset_key in preset_desc:
                     final_msg += f"  : {preset_desc[preset_key]}\n"
-                if df is None or df.empty:
+                if df is None:
+                    final_msg += "  ⚠️ 조회하지 못했습니다\n"
+                    continue
+                if df.empty:
                     final_msg += "  📭 조건에 맞는 종목 없음\n"
                     continue
                     
@@ -633,6 +643,9 @@ class TelegramCommander:
                 
             if failed:
                 final_msg += f"\n⚠️ 조회 실패로 건너뛴 조건: {', '.join(failed)}\n"
+            if blocked:
+                self._send_reply(f"{final_msg}\n⛔ {blocked}")
+                return
             final_msg += "\n상세 분석을 원하시면 '/analyze 종목코드'를 입력하세요."
             self._send_reply(final_msg.strip())
             
@@ -2204,7 +2217,7 @@ class TelegramCommander:
                 import pandas as pd # [추가] pd 참조 누락 수정
                 from tradingview_screener import Query, Column
                 market_str = 'america' if is_overseas else 'korea'
-                _, tv_df = Query().set_markets(market_str).select('Recommend.All').where(Column('name') == code).limit(1).get_scanner_data()
+                _, tv_df = tv_scanner.fetch(lambda: Query().set_markets(market_str).select('Recommend.All').where(Column('name') == code).limit(1).get_scanner_data())
                 if tv_df is not None and not tv_df.empty:
                     rating_val = tv_df.iloc[0].get('Recommend.All')
                     if pd.notna(rating_val):

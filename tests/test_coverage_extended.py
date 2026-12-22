@@ -111,8 +111,9 @@ def test_run_tradingview_screener_import_error():
     with patch('config.console.print') as mock_print:
         res = theme_analysis._run_tradingview_screener()
         
-        # 설치되지 않았다는 안내 메시지가 출력되었는지 확인
-        assert any("설치되지 않았습니다" in str(call) for call in mock_print.call_args_list)
+        # 쓸 수 없다고 알리되, 배포가 중단된 패키지를 설치하라고 안내하지 않는다
+        assert not any("pip install" in str(call) for call in mock_print.call_args_list)
+        assert any("배포가 중단됐습니다" in str(call) for call in mock_print.call_args_list)
         assert res is None
 
 @patch('core.utils.show_menu', return_value='q')
@@ -152,9 +153,9 @@ def test_cmd_scan_parsing_logic(commander):
         # 미국(u), 모멘텀(m) 조건 파싱
         commander._execute_scan(['u', 'm'])
         
-        # 라이브러리가 모킹으로 없기 때문에 설치 안내 메시지가 발송되어야 함
+        # 라이브러리가 모킹으로 없기 때문에 쓸 수 없다는 안내가 발송되어야 함
         mock_reply.assert_called_once()
-        assert "라이브러리가 설치되지 않았습니다" in mock_reply.call_args[0][0]
+        assert "배포가 중단됐습니다" in mock_reply.call_args[0][0]
 
 @patch('modules.telegram_bot.db_manager.db.get_trades', return_value=[])
 @patch('modules.telegram_bot.db_manager.db.get_daily_asset', return_value=1000000)

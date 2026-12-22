@@ -11,7 +11,6 @@ import sys
 
 IMPORT_NAME = {
     "google-genai": "google.genai", "python-dotenv": "dotenv",
-    "tradingview-screener": "tradingview_screener", "tvdatafeed": "tvDatafeed",
     "gnureadline": "gnureadline",
 }
 

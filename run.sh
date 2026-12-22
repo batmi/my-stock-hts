@@ -33,8 +33,8 @@ MISSING_LIBS=""
 # requirements.txt → 패키지 이름 목록.
 #  주석·빈 줄·-r 같은 지시자를 걷어내고, 환경 마커(; sys_platform == "darwin")는
 #  현재 OS에 해당하는 줄만 남긴다. 버전 지정자와 'pkg @ git+...' URL 은 이름만 남긴다.
-#  (tvdatafeed 는 PyPI 미배포라 git URL 로 적혀 있는데, 설치는 pip 가 requirements.txt
-#   를 통째로 읽어서 하므로 여기서는 이름만 뽑아 설치 여부 확인에만 쓴다.)
+#  (설치는 pip 가 requirements.txt 를 통째로 읽어서 하므로 여기서는 이름만 뽑아
+#   설치 여부 확인에만 쓴다.)
 _requirements_list() {
     [ -f "$REQ_FILE" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
@@ -91,8 +91,6 @@ _import_name() {
     case "$1" in
         "google-genai")          echo "google.genai" ;;
         "python-dotenv")         echo "dotenv" ;;
-        "tradingview-screener")  echo "tradingview_screener" ;;
-        "tvdatafeed")            echo "tvDatafeed" ;;
         "gnureadline")           echo "gnureadline" ;;
         *)                       echo "$1" ;;
     esac
@@ -213,7 +211,7 @@ if [ -n "$MISSING_LIBS" ]; then
     if [[ "$confirm" == [yY] || "$confirm" == "yes" ]]; then
         echo "[진행] 설치를 시작합니다..."
         # requirements.txt 를 통째로 넘긴다 — 이미 만족한 패키지는 pip 가 건너뛰고,
-        #  버전 하한·환경 마커·git URL(tvdatafeed) 해석을 전부 pip 가 맡는다.
+        #  버전 하한·환경 마커·git URL 해석을 전부 pip 가 맡는다.
         #  (종전에는 여기서 이름만 넘겨 버전 하한이 무시됐고, git 전용 패키지는
         #   스크립트가 따로 특례를 들고 있어야 했다.)
         if $PIP_PATH install -r "$REQ_FILE" $PIP_FLAGS; then

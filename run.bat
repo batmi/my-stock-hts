@@ -51,7 +51,7 @@ if not "!MISSING_LIBS!"=="" (
 
     if "!do_install!"=="true" (
         echo [진행] 설치를 시작합니다...
-        :: requirements.txt 를 통째로 넘긴다 — 버전 하한·git URL(tvdatafeed) 해석은 pip 가 맡는다.
+        :: requirements.txt 를 통째로 넘긴다 — 버전 하한·git URL 해석은 pip 가 맡는다.
         %PIP_PATH% install -r requirements.txt
         :: pip 는 해석 단계에서 하나만 실패해도 전부를 설치하지 않는다 — 종료 코드로 판정한다(run.sh 와 같다).
         if errorlevel 1 (

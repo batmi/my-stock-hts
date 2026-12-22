@@ -12,6 +12,7 @@ import config
 from core import constants
 from core import context
 from core import indicators
+from core import tv_scanner
 from core import utils
 from brokers import toss_api
 
@@ -648,7 +649,7 @@ def _tv_overseas_fundamentals(code):
              .set_markets('america')
              .where(Column('name') == code))
         q.query.pop('filter2', None)  # type=stock 제한 제거 → ETF/fund 포함
-        _, df = q.limit(1).get_scanner_data()
+        _, df = tv_scanner.fetch(q.limit(1).get_scanner_data)
     except Exception as e:
         logger.debug(f"[API] 해외 펀더멘털 TV 조회 실패({code}): {e}")
         return {}
@@ -925,7 +926,7 @@ def resolve_overseas_exchange(code):
         q = Query().set_markets('america').select('close')
         q.query['filter'] = [{'left': 'name', 'operation': 'equal', 'right': code}]
         q.query.pop('filter2', None)
-        _, df = q.get_scanner_data()
+        _, df = tv_scanner.fetch(q.get_scanner_data)
         if df is not None and not df.empty:
             tv_ex = str(df.iloc[0]['ticker']).split(':')[0]
             excd = {"NASDAQ": "NAS", "NYSE": "NYS", "AMEX": "AMS"}.get(tv_ex)
