@@ -130,6 +130,34 @@ def test_alert_carries_the_right_reason(trader):
     assert UNMANAGED_NO_SELLABLE in str(alert.call_args)
 
 
+def _zero_orderable():
+    """보유는 10주인데 잔고가 이미 주문 가능 수량 0 을 주는 상태(HTS 매도 주문에 묶임·거래정지)."""
+    return [dict(_holding()[0], ord_psbl_qty='0')]
+
+
+def test_balance_reporting_zero_orderable_alerts_too(trader):
+    """잔고 단계의 0 은 발주 직전 조회까지 가지 못한다 — 그 길로 빠져도 같은 횟수 뒤에 알려야 한다."""
+    alerts = []
+    for _ in range(NO_SELLABLE_ALERT_CYCLES):
+        alert, send = _cycle(trader, 0, holdings=_zero_orderable())
+        assert not send.called
+        alerts.append(alert.called)
+    assert alerts == [False] * (NO_SELLABLE_ALERT_CYCLES - 1) + [True]
+    assert UNMANAGED_NO_SELLABLE in str(alert.call_args)
+
+
+def test_balance_zero_streak_resets_on_recovery_and_close(trader):
+    """주문 가능 수량이 돌아오거나 청산되면 연속이 끊긴다."""
+    for _ in range(NO_SELLABLE_ALERT_CYCLES - 1):
+        _cycle(trader, 0, holdings=_zero_orderable())
+    _cycle(trader, 10)                                        # 회복
+    alert, _ = _cycle(trader, 0, holdings=_zero_orderable())
+    assert not alert.called
+
+    _cycle(trader, 0, holdings=[])                            # 청산
+    assert CODE not in trader.zero_orderable_streak
+
+
 def test_alert_message_says_sell_failed_not_excluded(trader):
     """문구 검증 — 이 경우는 '제외'가 아니라 '시도했는데 실패'다."""
     t = trader

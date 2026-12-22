@@ -70,6 +70,7 @@ class TraderSellingMixin:
     unmanaged_stop_notified: dict
     after_hours_sell_notified: dict
     no_sellable_streak: dict
+    zero_orderable_streak: dict
     stuck_pending_streak: dict
     _anchor_restore_at: dict
     log: Callable[..., None]
@@ -493,7 +494,7 @@ class TraderSellingMixin:
             #  할 수 있는 조치를 오판한다 — 제외는 설정 문제고, 매도 불가는 시장 문제다.
             blocked = (kind == UNMANAGED_NO_SELLABLE)
             title = "매도 실패" if blocked else "자동매도 제외 종목"
-            cause = (f"매도를 시도했으나 증권사 매도가능수량이 0입니다 ({kind}).\n"
+            cause = (f"손절 기준을 넘었지만 증권사가 팔 수 있는 수량을 0으로 답합니다 ({kind}).\n"
                      f"시스템이 스스로 청산할 수 없는 상태입니다."
                      if blocked else
                      f"{kind}으로 자동 매도 대상에서 제외되어 있어 시스템이 손절하지 않습니다.")
@@ -627,6 +628,8 @@ class TraderSellingMixin:
             held = {h['pdno'] for h in (holdings or []) if api.safe_int(h.get('hldg_qty')) > 0}
             for gone in [c for c in self.no_sellable_streak if c not in held]:
                 del self.no_sellable_streak[gone]
+            for gone in [c for c in self.zero_orderable_streak if c not in held]:
+                del self.zero_orderable_streak[gone]
             for gone in [c for c in self.stuck_pending_streak if c not in held]:
                 del self.stuck_pending_streak[gone]
             # 장이 열리면 마감 후 알림 스로틀을 푼다 — 신호가 개장 후에도 살아 있으면
@@ -879,9 +882,18 @@ class TraderSellingMixin:
                 # [관측성] 위 대기 주문 스킵과 같은 이유로 항상 남긴다. 잔고에는 보이는데
                 #  주문 가능 수량만 0이면 시스템은 그 포지션을 지켜주지 못한다.
                 self.set_stock_state(code, None)
-                self.log(f"[분석스킵] {name}({code}): 주문 가능 수량 0 "
+                #  [2026-12-22] 아래 발주 직전 조회(no_sellable_streak)까지 가지 못하는 길이라 종전에는
+                #   손절선을 넘어도 로그뿐이었다. 같은 횟수로 센다. 횟수를 따로 두는 이유: 저쪽은 잔고
+                #   수량이 0 이 아닌 주기에 쌓이므로, 한 값을 쓰면 아래의 '회복' 초기화가 저쪽을 지운다.
+                streak = self.zero_orderable_streak.get(code, 0) + 1
+                self.zero_orderable_streak[code] = streak
+                self.log(f"[분석스킵] {name}({code}): 주문 가능 수량 0 ({streak}회 연속) "
                          f"— 손절·트레일링 판정이 건너뛰어집니다")
+                if streak >= NO_SELLABLE_ALERT_CYCLES:
+                    self._alert_unmanaged_stop(code, name, item, UNMANAGED_NO_SELLABLE, rule=rules_map.get(code),
+                                               buy_trades=buy_trades_map.get(code))
                 return
+            self.zero_orderable_streak.pop(code, None)
 
             # [안전장치] 현재가가 0/음수면 판정 자체가 불가능하다. 잔고 응답의 prpr은 거래정지·
             #  장 시작 전·API 이상에서 0으로 올 수 있는데, 그대로 태우면 수익률이 -100%로 계산되어

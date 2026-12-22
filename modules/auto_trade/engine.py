@@ -2068,13 +2068,14 @@ class OrderManager:
         self.cancel_deferred[key] = now
         if not first:
             return
-        self.trader.log(f"[미체결 관리] {name}({code}) 주문 {odno} — 휴게(15:30~16:00) 중이라 "
-                        f"취소가 접수되지 않았습니다. 16:00 애프터마켓 개장 직후까지 계속 시도합니다.")
+        lo, hi = api.krx_break_hours(now.strftime("%Y%m%d"))
+        self.trader.log(f"[미체결 관리] {name}({code}) 주문 {odno} — 휴게({lo}~{hi}) 중이라 "
+                        f"취소가 접수되지 않았습니다. {hi} 애프터마켓 개장 직후까지 계속 시도합니다.")
         api.send_telegram_message(
             f"🕒 [취소 보류] {name}({code})\n"
             f"주문번호: {utils.format_order_no(odno)}\n"
-            f"정규장이 끝난 휴게(15:30~16:00)라 취소가 접수되지 않았습니다.\n"
-            f"계속 취소를 시도하지만, 16:00 KRX 애프터마켓이 열릴 때 먼저 체결될 수 있습니다.")
+            f"정규장이 끝난 휴게({lo}~{hi})라 취소가 접수되지 않았습니다.\n"
+            f"계속 취소를 시도하지만, {hi} KRX 애프터마켓이 열릴 때 먼저 체결될 수 있습니다.")
 
     def _check_break_survivors(self, now):
         """정규장이 끝난 뒤에도 열려 있는 주문을 휴게 중 하루 한 번 점검해 알린다.
@@ -2116,7 +2117,7 @@ class OrderManager:
         self.trader.log(f"[생존 주문 점검] 정규장 마감 후 열려 있는 주문 {len(lines)}건")
         api.send_telegram_message(
             f"🕒 [장 마감 후 열린 주문] {len(lines)}건\n" + "\n".join(lines) +
-            "\n\n16:00 KRX 애프터마켓이 열리면 체결될 수 있습니다"
+            f"\n\n{api.krx_break_hours(day)[1]} KRX 애프터마켓이 열리면 체결될 수 있습니다"
             "(당일 주문은 늦어도 애프터마켓 종료 후 취소).")
 
     def _note_cancel_failure(self, odno, code, name, res, elapsed):

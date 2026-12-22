@@ -121,6 +121,22 @@ def test_same_code_outside_the_break_is_still_a_failure(om):
 
 # ── 생존 주문 점검 ─────────────────────────────────────────────
 
+def test_csat_day_messages_show_that_days_hours(om, monkeypatch):
+    """수능일 휴게는 16:30~17:00 이다 — 알림이 보통날 시각을 적으면 운영자가 개장을 한 시간 이르게 안다."""
+    import api
+    monkeypatch.setattr(config, "KRX_SESSION_SHIFT_DAYS", {"20261119": (60, 60)}, raising=False)
+    api.sessions._SHIFT_CACHE.clear()
+    try:
+        _, tg = _run(om, _CLOSED, datetime(2026, 11, 19, 16, 35, 0))
+        msg = tg.call_args[0][0]
+        assert "휴게(16:30~17:00)" in msg and "17:00 KRX 애프터마켓" in msg and "16:00" not in msg
+
+        om.break_survivor_checked_day = None
+        _, tg = _survivors(om, datetime(2026, 11, 19, 16, 35, 0), [_row()], {})
+        assert "17:00 KRX 애프터마켓" in tg.call_args[0][0]
+    finally:
+        api.sessions._SHIFT_CACHE.clear()
+
 def _survivors(om, at, rows, trades):
     _NOW['t'] = at
     with patch('modules.auto_trade.api.get_unfilled_orders', return_value=rows) as q, \

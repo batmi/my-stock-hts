@@ -746,9 +746,10 @@ def send_order(order_type):
         #  전의 휴게다 — NXT 도 프리마켓만 운영하므로 어느 시장도 없다. 보내면 거부되므로 사용자가
         #  알고 택했을 때만 내보낸다. 자동매매·예약 감시는 이 구간을 닫는다.
         if not is_overseas and api.domestic_break_window():
+            _lo, _hi = api.krx_break_hours()
             config.console.print(
-                "\n[bold yellow]⚠️ 지금은 KRX 휴게 구간(15:30~16:00)입니다 — 정규장은 끝났고 애프터마켓은 "
-                "16:00 에 열립니다. 어느 시장도 열려 있지 않습니다.[/bold yellow]")
+                f"\n[bold yellow]⚠️ 지금은 KRX 휴게 구간({_lo}~{_hi})입니다 — 정규장은 끝났고 애프터마켓은 "
+                f"{_hi} 에 열립니다. 어느 시장도 열려 있지 않습니다.[/bold yellow]")
             config.console.print("[dim]지금 보내면 증권사가 거부할 가능성이 높습니다.[/dim]")
             utils.print_breadcrumb()
             if Prompt.ask("그래도 주문을 보내시겠습니까?", choices=["y", "n"], default="n") != "y":
@@ -2570,7 +2571,7 @@ def register_reserved_order():
                     config.console.print("[yellow]⚠️ 오늘 장(KRX 애프터마켓 20:00)이 모두 끝난 시각입니다. '당일'은 "
                                          "오늘 안에 발동하지 않으면 내일 만료 처리됩니다.[/yellow]")
                 elif api.domestic_break_window(_now):
-                    config.console.print("[yellow]ℹ️ 정규장은 끝났고 16:00 KRX 애프터마켓(~20:00)에서 발동할 수 있습니다. "
+                    config.console.print(f"[yellow]ℹ️ 정규장은 끝났고 {api.krx_break_hours()[1]} KRX 애프터마켓(~20:00)에서 발동할 수 있습니다. "
                                          "ETF/ETN 은 애프터 미거래라 오늘은 발동하지 않습니다.[/yellow]")
             state['expire_dt'] = expire_dt
             step += 1

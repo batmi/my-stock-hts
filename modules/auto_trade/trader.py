@@ -150,6 +150,8 @@ class AutoTrader(TraderReportingMixin, TraderMarketRiskMixin, TraderAccountSyncM
                 # [안전장치] '매도 결정했는데 매도가능수량 0'이 연속 몇 주기 관측됐는가 {code: 횟수}.
                 #  미체결 취소 직후의 일시적 0과, 거래정지처럼 지속되는 상태를 구분하기 위한 값이다.
                 cls._instance.no_sellable_streak = {}
+                # 같은 0 을 발주 직전이 아니라 잔고가 먼저 준 연속 주기 수 {code: n}
+                cls._instance.zero_orderable_streak = {}
                 # 대기 주문에 묶여 매도 판정에서 빠진 연속 주기 수 {code: n}
                 cls._instance.stuck_pending_streak = {}
                 # 매도 판정 밖에서 앵커만 되짚는 경로(ETF)의 종목별 스로틀 {code: ts}

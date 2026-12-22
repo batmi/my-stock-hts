@@ -115,8 +115,8 @@ def us_day_market_session():
 def us_excd_candidates(cached_ex=None):
     """미국 시세 조회용 거래소 코드 후보(시도 순서).
 
-    주간거래 세션 중에는 주간 코드를 먼저 시도하고, 값이 없으면 정규 코드로 폴백한다
-    (세션 중이라도 해당 종목에 체결이 없으면 주간 코드는 빈 응답을 준다).
+    주간거래 세션 중에는 주간 코드를 먼저 시도하고, 체결이 없으면 정규 코드로 폴백한다
+    (그때 주간 코드는 빈 응답이 아니라 기준가+거래량 0 을 준다 — us_day_quote_no_trades 가 가린다).
     캐시된 거래소가 있으면 그 코드(및 대응 주간 코드)를 최우선으로 두어 호출 수를 줄인다.
 
     [수정] 후보를 표준 코드(NAS/NYS/AMS)로 정규화한다. NASD/NYSE/AMEX는 같은 거래소의 다른
@@ -446,6 +446,12 @@ def domestic_break_window(now=None):
     return lo <= hm <= hi
 
 
+def krx_break_hours(day=None):
+    """그 날 KRX 휴게의 시작·끝을 화면 문구용 "HH:MM" 둘로 — 보통날 15:30·16:00, 수능일 16:30·17:00."""
+    lo, hi = krx_hm("1530", "close", day), krx_hm("1600", "close", day)
+    return f"{lo[:2]}:{lo[2:]}", f"{hi[:2]}:{hi[2:]}"
+
+
 # ==========================================================
 # [세션 표기] 화면에 뿌리는 현재가가 '어느 시장 · 어느 세션'의 값인지 알리는 라벨
 #  같은 표라도 08:30의 현재가는 NXT 프리마켓 체결가, 10:00은 KRX 정규장가, 22:00은
@@ -632,8 +638,8 @@ def market_session_label(is_overseas=False, is_domestic_etf=False):
     if phase == 'nxt_after':
         # KRX 휴게 15:30~16:00 — 어느 시장도 열려 있지 않다. 값은 정규장 종가에 멈춰 있다.
         #  [2026-11-23] 시각은 그 날 값으로 적는다(수능일 16:30~17:00 에 '15:30~16:00' 으로 찍혔다).
-        lo, hi = krx_hm("1530", "close"), krx_hm("1600", "close")
-        return (f"KRX 휴게({lo[:2]}:{lo[2:]}~{hi[:2]}:{hi[2:]}) · 정규장 종가", "dim")
+        lo, hi = krx_break_hours()
+        return (f"KRX 휴게({lo}~{hi}) · 정규장 종가", "dim")
     if phase == 'nxt_pre':
         # ETF/ETN은 NXT 비거래 → 세션은 열려 있어도 이 표의 값은 KRX 종가에서 멈춰 있다
         if is_domestic_etf:

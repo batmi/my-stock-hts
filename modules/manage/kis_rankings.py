@@ -297,7 +297,7 @@ def _show_members(code, sector_name, members, watch, held, limit=20):
         config.console.print(f"[yellow]{sector_name}: 종목 마스터에 이 업종 코드를 가진 종목이 없습니다.[/yellow]")
         return
     top = stocks[:limit]
-    quotes = api.get_multi_current_prices([c for c, _, _ in top]) or {}
+    quotes = api.get_multi_current_prices([c for c, _, _ in top])     # 실패는 None — 표 아래에서 밝힌다
     table = Table(title=f"{sector_name} 구성 종목 (시가총액순 상위 {len(top)}/{len(stocks)})",
                   title_justify="left", box=box.SIMPLE_HEAVY, header_style="bold")
     table.add_column("#", justify="right", width=3)
@@ -306,7 +306,7 @@ def _show_members(code, sector_name, members, watch, held, limit=20):
     table.add_column("등락률", justify="right", width=9)
     table.add_column("", width=4)
     for i, (c, name, eok) in enumerate(top):
-        q = quotes.get(c) or {}
+        q = quotes.get(c) if quotes is not None else None
         pct = _num(q.get('prdy_ctrt')) if q else None
         table.add_row(str(i + 1), _label(c, {c: name}), _won(eok * 1e8 if eok is not None else None),
                       _rate(pct / 100 if pct is not None else None), _mark(c, watch, held))
