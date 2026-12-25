@@ -57,6 +57,18 @@ def us_day_quote_no_trades(excd, output):
     except ValueError:
         return False
 
+
+def us_regular_quote_frozen():
+    """지금 정규 코드(NAS/NYS/AMS) 시세가 정규장 종가에 멈춰 있는 거래소 휴식인가(ET 20:00~21:00).
+
+    [2026-12-17 실측, KST 10~11시] 이 1시간은 주간 코드만 움직인다(SOXL BAA 37.09 vs AMS 35.96, 약 3%).
+     21시에 거래소 야간 세션이 열리면 정규 코드도 움직여 두 코드 차이가 0.1% 이내로 돌아온다.
+    그래서 이 구간에 주간 코드 조회가 '실패'(rt_cd≠0)하면 정규 코드로 넘어가지 않는다. 거래소가 다른 종목은
+     실패가 아니라 rt_cd=0 에 빈 값으로 온다.
+    """
+    return _api().us_day_market_session() is not None and _api().now_us_eastern().hour == 20
+
+
 # [추가] 미국 거래소 코드 정규화 — 시세(quotations) 조회용 표준 코드는 NAS/NYS/AMS 3종이다.
 #  NASD/NYSE/AMEX는 주문·잔고 API에서 쓰는 '같은 거래소의 다른 표기'이고(위 US_DAY_MARKET_EXCD가
 #  두 표기를 같은 주간코드로 매핑한다), BAQ/BAY/BAA는 그 거래소의 주간거래 코드다.

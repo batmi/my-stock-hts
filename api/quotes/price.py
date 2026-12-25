@@ -130,10 +130,16 @@ def get_current_price_data(code, is_overseas, include_nxt=True, cache_ttl=3.0, f
         # [주간거래] 데이마켓 세션 중이면 주간 거래소 코드(BAQ/BAY/BAA)를 먼저 시도한다.
         #  이 분기가 없으면 세션 내내 직전 정규장 마감가가 그대로 굳는다.
         exchanges = _api().us_excd_candidates(cached_ex)
+        day_failed = False
 
         for excd in exchanges:
+            if day_failed and excd not in _api().US_REGULAR_EXCD and _api().us_regular_quote_frozen():
+                #  정규 코드도, TV 폴백(애프터마켓 마지막 가격)도 이 1시간은 멈춘 값이다 → 실패로 답한다.
+                return {'rt_cd': '9999'}
             params = {"AUTH": "", "EXCD": excd, "SYMB": code}
             data = _api().call_api(constants.API_URLS["OVERSEAS"]["QUOTATIONS"]["PRICE"], "overseas", "quotations", "price", params=params, timeout=3)
+            if data.get('rt_cd') != '0' and excd in _api().US_REGULAR_EXCD:
+                day_failed = True
             if data.get('rt_cd') == '0':
                 if _api().us_day_quote_no_trades(excd, data.get('output')):
                     continue   # 주간 체결 없음 = 기준가 응답 → 정규 코드의 야간 세션가로
@@ -721,9 +727,14 @@ def fetch_overseas_detail_price(code, excd):
                 day.append(d)
         exchanges = day + exchanges
 
+    day_failed = False
     for target_excd in exchanges:
+        if day_failed and target_excd not in _api().US_REGULAR_EXCD and _api().us_regular_quote_frozen():
+            return {}   # 정규 코드는 정규장 종가에 멈춰 있다(get_current_price_data 와 같은 규칙)
         params = {"AUTH": "", "EXCD": target_excd, "SYMB": code}
         data = _api().call_api(constants.API_URLS["OVERSEAS"]["QUOTATIONS"]["DETAIL"], "overseas", "quotations", "detail", params=params, timeout=3)
+        if data.get('rt_cd') != '0' and target_excd in _api().US_REGULAR_EXCD:
+            day_failed = True
         if data.get('rt_cd') == '0':
             output = data.get('output', {})
             if _api().us_day_quote_no_trades(target_excd, output):

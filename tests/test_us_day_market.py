@@ -275,3 +275,63 @@ def test_detail_price_skips_day_code_with_no_trades():
 ])
 def test_us_day_quote_no_trades(excd, output, expect):
     assert api.us_day_quote_no_trades(excd, output) is expect
+
+
+# ==========================================================
+# 거래소 휴식(ET 20~21시) 중 주간 코드 조회 실패 — 2026-12-17 실측
+# ==========================================================
+#  이 1시간은 주간 코드만 움직이고 정규 코드는 정규장 종가에 멈춘다(SOXL BAA 37.09 vs AMS 35.96).
+#  주간 코드 조회가 실패했을 때 정규 코드로 넘어가면 멈춘 종가가 현재가로 쓰인다.
+
+BREAK_ET = datetime(2026, 12, 16, 20, 30)      # KST 12-17 10:30
+AFTER_BREAK_ET = datetime(2026, 12, 16, 21, 0)  # KST 12-17 11:00
+
+_EMPTY = {'rt_cd': '0', 'output': {'last': '', 'base': '', 'rate': '', 'tvol': '', 'h52p': ''}}
+_LIMIT = {'rt_cd': '1', 'msg_cd': 'EGW00201', 'msg1': '초당 거래건수를 초과하였습니다.'}
+_NO_TRADES = {'rt_cd': '0', 'output': {'last': '35.9600', 'base': '35.9600', 'rate': '0.00', 'tvol': '0',
+                                       'h52p': '301.8022'}}
+_REGULAR = {'rt_cd': '0', 'output': {'last': '35.9600', 'base': '34.0000', 'rate': '5.76', 'tvol': '166721780',
+                                     'h52p': '301.8022'}}
+
+
+def _soxl_at(et, day_reply, query, tv=None):
+    """SOXL(AMS)을 et 시각에 묻는다. BAA 는 day_reply, 다른 주간 코드는 빈 값, 정규 코드는 정규장 종가."""
+    config.session.is_toss = False
+
+    def fake(url, *a, **kw):
+        excd = kw['params']['EXCD']
+        return {'BAA': day_reply, 'BAQ': _EMPTY, 'BAY': _EMPTY}.get(excd, _REGULAR)
+
+    with patch('api.now_us_eastern', return_value=et), \
+         patch('api._is_closed_day', return_value=False), \
+         patch('api.call_api', side_effect=fake), \
+         patch('api._overseas_tv_fallback_price', return_value=tv), \
+         patch.dict(config.session.exchange_cache, {"SOXL": "AMS"}, clear=False), \
+         patch.object(config.session, 'update_cache_and_save'), \
+         patch('api._get_micro_cache', return_value=None), \
+         patch('api._set_micro_cache'):
+        return query()
+
+
+def _current():
+    return api.get_current_price_data("SOXL", is_overseas=True)
+
+
+def _detail():
+    return api.fetch_overseas_detail_price("SOXL", "AMS")
+
+
+def test_break_day_code_failure_is_failure_not_frozen_close():
+    tv = {'rt_cd': '0', 'output': {'last': '36.10'}}   # 이 시간 TV 값은 애프터마켓 마지막 가격에 멈춰 있다
+    assert _soxl_at(BREAK_ET, _LIMIT, _current, tv=tv).get('rt_cd') != '0'
+    assert _soxl_at(BREAK_ET, _LIMIT, _detail) == {}
+
+
+@pytest.mark.parametrize("et, day_reply", [
+    (AFTER_BREAK_ET, _LIMIT),    # 휴식이 끝나면 정규 코드도 움직인다 → 종전대로 폴백
+    (BREAK_ET, _NO_TRADES),      # 실패가 아니라 '주간 체결 없음' → 정규장 종가가 맞는 값
+    (BREAK_ET, _EMPTY),          # 주간 코드에 없는 종목
+])
+def test_regular_code_fallback_is_kept_otherwise(et, day_reply):
+    assert _soxl_at(et, day_reply, _current)['output']['last'] == "35.9600"
+    assert _soxl_at(et, day_reply, _detail)['last'] == "35.9600"
