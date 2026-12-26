@@ -570,7 +570,8 @@ class ReservedOrderMonitor:
                            if float(i.get('ovrs_cblc_qty', 0) or i.get('ord_psbl_qty', 0) or 0) > 0]
                     res = account_mod.run_holding_analysis(dom, ovs, account=f"{cano}-{acnt}")
             except Exception as e:
-                logger.warning(f"[Reserve] 보유분석 실패({cano}): {e}")
+                from core.session import _mask_account
+                logger.warning(f"[Reserve] 보유분석 실패({_mask_account(cano)}): {e}")
                 return None
             cached = {'res': res or {}, 'time': now_ts}
             self.holding_cache[key] = cached

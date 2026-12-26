@@ -95,3 +95,22 @@ def test_brokers_names_do_not_join_the_api_namespace():
     assert api._NAME_INDEX["get_investor_trend"][0].__name__ == "api.quotes.price", (
         "api.get_investor_trend 가 KIS(api.quotes.price) 가 아닌 다른 계층으로 해석된다"
     )
+
+
+def test_api_namespace_survives_monkeypatch_undo_and_delattr():
+    """pytest 9.2+ MonkeyPatch.setattr/undo 및 delattr 뒤에도 api 서브모듈 속성이 보존돼야 한다."""
+    import api
+
+    orig = api.call_api
+    mp = pytest.MonkeyPatch()
+    mp.setattr(api, "call_api", lambda *a, **k: "patched")
+    assert api.call_api() == "patched"
+    assert api.auth.call_api() == "patched"
+    mp.undo()
+    assert api.call_api is orig
+    assert api.auth.call_api is orig
+
+    api.call_api = lambda *a, **k: "tmp"
+    delattr(api, "call_api")
+    assert api.call_api is orig
+    assert api.auth.call_api is orig

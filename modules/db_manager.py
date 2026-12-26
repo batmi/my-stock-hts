@@ -2123,7 +2123,7 @@ class DBManager:
             cursor = conn.cursor()
             
             # SQLite의 date 함수를 사용하여 기준일 계산
-            cursor.execute(f"DELETE FROM trades WHERE time < date('now', '-{days_to_keep} days')")
+            cursor.execute("DELETE FROM trades WHERE time < date('now', ?)", (f"-{int(days_to_keep)} days",))
             deleted_count = cursor.rowcount
             conn.commit()
             
@@ -2148,7 +2148,7 @@ class DBManager:
             # 1. 오래된 데이터 삭제 (설정된 기간 기준)
             retention_days = getattr(config, 'DB_DATA_RETENTION_DAYS', 365)
             if retention_days > 0:
-                conn.execute(f"DELETE FROM trades WHERE time < date('now', '-{retention_days} days')")
+                conn.execute("DELETE FROM trades WHERE time < date('now', ?)", (f"-{int(retention_days)} days",))
 
             # 신호 원장은 감사 증거라 거래 내역보다 훨씬 오래 남긴다(하루 최대 44행).
             ledger_days = getattr(config, 'SIGNAL_LEDGER_RETENTION_DAYS', 1095)

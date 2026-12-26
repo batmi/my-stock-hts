@@ -199,7 +199,7 @@ def _fetch_and_set_token(token_type, force_refresh=False):
                 logger.info(f"[green]{token_type} 토큰 발급 완료[/green]")
                 return token
             else:
-                logger.error(f"토큰 발급 응답 오류: {res.text}")
+                logger.error(f"토큰 발급 응답 오류: {config.mask_sensitive(res.text)}")
                 config.set_last_token_error('AUTH')
                 return None
         else:
@@ -213,7 +213,7 @@ def _fetch_and_set_token(token_type, force_refresh=False):
                         return token
             except Exception as e:
                 logger.debug(f"Token fetch EGW00133 fallback error: {e}")
-            logger.error(f"{token_type} 토큰 발급 실패 (Status: {res.status_code}): {res.text}")
+            logger.error(f"{token_type} 토큰 발급 실패 (Status: {res.status_code}): {config.mask_sensitive(res.text)}")
             # [수정] 한투(KIS)는 개인 계정에 IP 화이트리스트 개념이 없다(포털 실측 확인).
             #  403 + EGW00103('유효하지 않은 AppKey')은 키 불일치·만료·모의투자 만기 등
             #  '키 자체' 문제이므로 AUTH로 분류한다. (응답에 IP 차단 문구가 명시된 경우에만 IP_BLOCKED)
@@ -361,7 +361,9 @@ def call_api(url_path, market, category, action, params=None, data=None, method=
                 if _api()._is_screen_output_allowed() and config.SCREEN_DEBUG_LEVEL == "DEBUG":
                     masked_headers = headers.copy()
                     if 'authorization' in masked_headers:
-                        masked_headers['authorization'] = masked_headers['authorization'][:20] + "..."
+                        masked_headers['authorization'] = "Bearer ***MASKED***"
+                    if 'appKey' in masked_headers:
+                        masked_headers['appKey'] = "********"
                     if 'appSecret' in masked_headers:
                         masked_headers['appSecret'] = "********"
                     config.console.print(f"[dim cyan]  > Headers: {masked_headers}[/dim cyan]")
