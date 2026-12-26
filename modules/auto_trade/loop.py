@@ -295,13 +295,16 @@ class TraderLoopMixin:
                         self.log("모니터링 주기 시작...")
                     
                     # [추가] Kill Switch: 체결 감시 시스템 상태 점검
-                    # 체결 확인이 불가능한 상태에서는 신규 주문도 위험하므로 중단
+                    # 체결 확인이 불가능한 상태에서는 신규 주문도 위험하므로 신규 매수·증액을 보류한다
+                    #  [Fix 2026-12-26] 종전에는 여기서 예외를 던져 주기를 통째로 접었다. 막으려던 것은 신규
+                    #   주문인데 매도 점검까지 돌지 않아, 감시 스레드가 죽거나 체결 조회만 계속 실패하는 동안
+                    #   손절·트레일링이 멈췄다. 매수는 아래 매수 점검 자리에서, 증액은 _try_pyramid_buy 에서 막는다.
                     conclusion_monitor = _pkg().ConclusionMonitor()
-                    if not conclusion_monitor.is_healthy():
+                    self.conclusion_unhealthy = not conclusion_monitor.is_healthy()
+                    if self.conclusion_unhealthy:
                         # 모니터를 즉시 깨워 재점검 유도 — 서버가 정상이면 카운터가 0으로 리셋되어
                         # 스스로 회복된다 (모니터가 조회를 쉬는 동안 카운터가 얼어붙는 교착 방지)
                         conclusion_monitor.check_now()
-                        raise Exception(f"체결 감시 시스템 불안정 (연속 에러 {conclusion_monitor.consecutive_errors}회)")
                     
                     # [수정] 매 사이클 시작 시점에 수행하던 일일 손실 한도 강제 체크 로직 제거
                     # API Rate Limit 발생 시 잔고가 누락되어 가짜 비상 정지를 유발할 수 있으므로,
@@ -567,8 +570,15 @@ class TraderLoopMixin:
 
                         # [최적화] 개별 룰(DB)·트레이딩 제한 종목(파일)을 주기당 1회만 로드해
                         #  매도/매수 검사에 공유 (기존: 각 검사가 개별 로드 → DB 연결·파일 I/O 2회씩)
-                        _cycle_rules = _enrich_rules_with_weights(db_manager.db.get_all_stock_strategies())
-                        _cycle_rules_map = {r['code']: r for r in _cycle_rules}
+                        #  [Fix 2026-12-26] 못 읽었으면 빈 룰이 아니라 None(모름)을 넘긴다. 종전에는 빈 목록을
+                        #   넘겨 '룰 없음'으로 읽혔고, 두 점검 안의 실패 처리(매도=기록 후 전역 기준으로 계속,
+                        #   매수=보류)가 한 번도 돌지 않았다. None 이면 각 점검이 스스로 다시 읽는다.
+                        try:
+                            _cycle_rules = db_manager.db.get_all_stock_strategies(strict=True)
+                        except Exception:
+                            _cycle_rules_map = None
+                        else:
+                            _cycle_rules_map = {r['code']: r for r in _enrich_rules_with_weights(_cycle_rules)}
                         _cycle_cano, _cycle_acnt = _get_trade_account()
                         _cycle_restricted = get_restricted_stocks(_cycle_cano, _cycle_acnt)
 
@@ -579,8 +589,10 @@ class TraderLoopMixin:
                         with config.cycle_snapshot():
                             # 1. 매도 조건 점검 (리스크 관리)
                             self._check_sell_conditions(holdings, current_market_status, rules_map=_cycle_rules_map, restricted_stocks=_cycle_restricted)
-                            # 2. 매수 조건 점검 ([안전장치] 잔고 0건 재확인 대기 중에는 건너뛴다)
-                            if not balance_unconfirmed:
+                            # 2. 매수 조건 점검 ([안전장치] 체결 감시 이상·잔고 0건 재확인 대기 중에는 건너뛴다)
+                            if self.conclusion_unhealthy:
+                                self._note_conclusion_unhealthy(conclusion_monitor)
+                            elif not balance_unconfirmed:
                                 self._check_buy_conditions(holdings, deposit_res, rules_map=_cycle_rules_map, restricted_stocks=_cycle_restricted)
                             # 3. 미체결 주문 관리 (오래된 주문 취소) - 장 중에만 수행
                             self.order_manager.manage_unfilled_orders()
@@ -730,6 +742,28 @@ class TraderLoopMixin:
                     continue
                 
                 time.sleep(10)
+
+    def _note_conclusion_unhealthy(self, monitor):
+        """체결 감시 이상으로 이번 주기의 신규 매수·증액을 보류했다는 사실을 남기고 알린다(30분에 한 번).
+
+        잔고 조회와 매도 점검이 끝난 자리에서 부른다 — 서버가 통째로 죽은 때는 그 전에 잔고 조회가 실패해
+        '긴급 대기' 알림이 나가므로 두 알림이 겹치지 않는다.
+        """
+        if monitor.loop_died_at:
+            cause = "체결 감시 스레드가 종료됨"
+            action = "스스로 돌아오지 않습니다. 프로그램을 재시작해 주세요."
+        else:
+            cause = f"체결 조회 연속 실패 {monitor.consecutive_errors}회"
+            action = "체결 조회가 돌아오면 자동으로 재개합니다."
+        self.log(f"[체결 감시 이상] {cause} — 신규 매수·증액을 보류합니다(손절·트레일링 감시는 계속).")
+        now = time.time()
+        if now - getattr(self, '_conclusion_alerted_at', 0.0) > CODE_ERROR_ALERT_COOLDOWN:
+            if _pkg().alert_delivered(
+                    f"⚠️ [체결 감시 이상] {cause}\n"
+                    f"체결을 확인할 수 없어 신규 매수와 증액을 보류합니다.\n"
+                    f"손절·트레일링 감시는 계속합니다.\n\n{action}",
+                    urgent=True):
+                self._conclusion_alerted_at = now
 
     def _errors_are_not_the_server(self, err_reason):
         """서버는 멀쩡한데 우리 쪽에서 터지고 있는가.

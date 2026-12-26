@@ -684,6 +684,7 @@ class TraderSellingMixin:
             return
 
         # [추가] 개별 룰 로드 ([최적화] 루프에서 주기당 1회 로드해 전달받으면 재조회 생략)
+        self.rules_unknown = False
         if rules_map is None:
             #  [Fix 2026-09-06] 매도 쪽은 **멈추지 않는다** — 매도 검사를 거르면 손절·
             #   트레일링이 통째로 꺼지고, 그것이 룰을 잃는 것보다 훨씬 비싸다. 다만
@@ -697,6 +698,7 @@ class TraderSellingMixin:
                          f"기준으로 돕니다(룰로 조여 둔 손절이 그만큼 넓어집니다): "
                          f"{type(_re).__name__}: {_re}")
                 custom_rules = []
+                self.rules_unknown = True       # 증액은 매수다 — 신규 매수처럼 보류한다(_try_pyramid_buy)
             custom_rules = _enrich_rules_with_weights(custom_rules) # [추가] 가중치 보강
             rules_map = {r['code']: r for r in custom_rules}
 

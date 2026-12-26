@@ -167,6 +167,12 @@ class AutoTrader(TraderReportingMixin, TraderMarketRiskMixin, TraderAccountSyncM
                 # [안전장치] 거래소 미체결 현황을 파악했는가. initialize()의 재기동 복구가
                 #  성공하면 True. False인 동안은 신규 매수를 보류한다(중복 주문 방지).
                 cls._instance.pending_restore_ok = True
+                # [안전장치] 이번 주기에 신규 매수·증액을 막는 두 '모름'. 매도 점검은 막지 않는다.
+                #  conclusion_unhealthy: 체결 감시 이상(주 루프가 매 주기 갱신)
+                #  rules_unknown: 종목별 개별 룰을 못 읽음(매도 점검이 매 주기 갱신, 증액 판정이 본다)
+                cls._instance.conclusion_unhealthy = False
+                cls._instance.rules_unknown = False
+                cls._instance._conclusion_alerted_at = 0.0
                 # [안전장치] 계좌 단위 자동매매 배타 잠금(같은 계좌 이중 실행 방지). start에서 획득.
                 cls._instance.instance_lock = None
                 # [안전장치] 계좌 차단기(일일 손실 한도) 마지막 정상 수행 시각·연속 실패 횟수.

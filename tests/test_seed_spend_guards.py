@@ -131,6 +131,21 @@ def test_pyramid_resumes_once_the_state_is_known(trader):
     assert _pyramid(trader).called, "복구됐는데 증액이 계속 막혀 있다"
 
 
+@pytest.mark.parametrize("flag, word", [("conclusion_unhealthy", "체결"), ("rules_unknown", "개별 룰")])
+def test_pyramid_blocked_by_the_same_unknowns_as_a_new_buy(trader, monkeypatch, flag, word):
+    """체결 확인이 안 되거나 개별 룰을 못 읽은 주기 — 신규 매수는 주 루프·매수 점검이 막는다.
+
+    증액은 매도 점검 안에서 나가므로 그 두 자리를 지나지 않는다. 매도 점검은 계속 돌아야 하니 여기서 막는다.
+    """
+    logs = []
+    monkeypatch.setattr(trader, 'log', lambda msg, *a, **k: logs.append(str(msg)))
+    setattr(trader, flag, True)
+    assert not _pyramid(trader).called, "신규 매수는 막는 상태인데 증액 주문이 나갔다"
+    assert any("피라미딩 보류" in x and word in x for x in logs), "왜 막았는지 남기지 않았다"
+    setattr(trader, flag, False)
+    assert _pyramid(trader).called, "풀렸는데 증액이 계속 막혀 있다"
+
+
 # ─────────── ③ 옛 앵커를 못 지웠으면 사지 않는다 (2026-09-06) ───────────
 #
 #  신규 매수 직전의 delete_trailing_stop 은 **새 포지션이 이전 포지션의 고점을

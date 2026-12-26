@@ -197,6 +197,15 @@ class TraderBuyingMixin:
             if not ok:
                 return
 
+            # [안전장치] 체결을 확인하지 못하거나 개별 룰을 못 읽은 주기 — 신규 매수와 같은 가드다.
+            #  증액은 매도 점검 안에서 나가므로 매수 점검을 건너뛰는 것만으로는 막히지 않는다.
+            if getattr(self, 'conclusion_unhealthy', False):
+                self.log(f"피라미딩 보류: {name} - 체결 감시 이상 (체결을 확인할 수 없음)")
+                return
+            if getattr(self, 'rules_unknown', False):
+                self.log(f"피라미딩 보류: {name} - 종목별 개별 룰을 읽지 못했습니다")
+                return
+
             # [리스크 관리] 시장 필터 게이트: 신규 매수가 차단되는 약세 시장(지수<SMA)에서는
             # 검증된 포지션이라도 증액(노출 확대)을 보류한다. (기존 보유·청산에는 영향 없음)
             # [Fix] 신규 매수 경로와 동일하게 fail-closed — 지수 판단 불가(데이터 장애·캐시 없음)도 보류.

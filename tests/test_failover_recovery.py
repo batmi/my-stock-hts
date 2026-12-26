@@ -29,7 +29,7 @@ def test_kill_switch_triggers_monitor_recheck():
     try:
         with patch.object(monitor, 'check_now') as mock_check_now, \
              patch.object(trader, 'is_market_open', return_value=True), \
-             patch.object(trader, 'log') as mock_log, \
+             patch.object(trader, 'log'), \
              patch('time.sleep', side_effect=InterruptedError):  # 첫 사이클 후 루프 탈출
             try:
                 trader._run_loop()
@@ -37,8 +37,10 @@ def test_kill_switch_triggers_monitor_recheck():
                 pass
 
         mock_check_now.assert_called_once()
-        assert any("체결 감시 시스템 불안정" in str(c) for c in mock_log.call_args_list)
+        #  주기는 접지 않고 매수·증액만 막는다(2026-12-26, tests/test_loop_exit_guard_continuity.py)
+        assert trader.conclusion_unhealthy is True
     finally:
+        trader.conclusion_unhealthy = False
         monitor.consecutive_errors = 0
         trader.consecutive_errors = 0
 
