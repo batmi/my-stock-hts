@@ -6,17 +6,20 @@
   ③ 표 폭은 2-1 종목 시세 표(135열)보다 좁다([[terminal-table-width]]) — 금액이 '…'로 잘리면 표가 쓸모없다.
   ④ 토스 모드가 아니면 메뉴는 회색(선택 불가)이다([[menu-disabled-greyed]]).
 """
+import io
 import os
 import re
 import sys
 from unittest.mock import patch
 
+import pytest
 from rich.console import Console
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config  # noqa: E402
 from brokers import toss_api  # noqa: E402
+from core.vivid_colors import VIVID_256  # noqa: E402
 from modules.manage import toss_rankings as TR  # noqa: E402
 
 
@@ -293,3 +296,16 @@ def test_조회_동안_진행바가_돌고_끝까지_찬다():
     assert any("반도체 구성 종목 조회" in d for d in descs)
     assert all(done == total for _, done, total in seen), f"진행바가 끝까지 차지 않았다: {seen}"
     assert "조회 중" not in t1 + t2, "진행바는 끝나면 지운다(transient)"
+
+
+@pytest.mark.parametrize("name", ["외국인", "기관", "개인"])
+def test_표_제목의_투자자_이름만_노란_글씨로_강조한다(name):
+    con = Console(record=True, width=135, force_terminal=True, color_system="256", file=io.StringIO())
+    with patch.object(config, "console", con):
+        TR.print_investor_table(f"{name} · 12-24 확정 (후보 187종목 안의 순위)", [("005930", 1e10)], [],
+                                {"005930": "삼성전자"}, set(), set())
+    title = next(line for line in con.export_text(styles=True).splitlines() if name in line)
+    head, _, rest = title.partition(name)
+    yellow = f"38;5;{VIVID_256[3]}m"
+    assert head.endswith(yellow), "이름 바로 앞에서 노란색이 켜진다"
+    assert yellow not in rest, "날짜·기준 설명은 본문색 그대로다"

@@ -177,6 +177,9 @@ def show_investor_rankings(count=15):
 
 def print_investor_table(title, buys, sells, names, watch, held):
     """순매수·순매도를 나란히 놓은 표 하나. buys/sells = [(종목코드, 원 금액)] — 한투판(kis_rankings)도 쓴다."""
+    #  같은 모양의 표가 셋 이어져 제목의 투자자 이름('이름 · 기준')만 노란 글씨로 띄운다.
+    name, _, basis = title.partition(" · ")
+    title = f"[bold yellow]{name}[/] · {basis}"
     table = Table(title=title, title_justify="left", box=box.SIMPLE_HEAVY, header_style="bold")
     table.add_column("#", justify="right", width=3)
     table.add_column("순매수 종목", width=28, no_wrap=True)
