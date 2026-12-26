@@ -5,20 +5,24 @@
   ② 가집계는 코스피·코스닥을 따로 받아 금액순으로 합치고, 0·반대 부호 행은 버린다. 순매도는 양수로 찍는다.
   ③ 확정 순위는 후보 종목 안의 순위라고 밝히고, 18시 전에는 오늘 행을 건너뛰어 직전 거래일로 맞춘다.
   ④ 못 받은 것은 '없음'이 아니라 '받지 못했다'고 말한다([[unknown-vs-empty]]).
-  ⑤ 업종 순위: 기간 등락률순, 대·중 분류 표기, 3개월은 두 번에 나눠 받는다, 개장 전 가짜 당일 봉은 버린다.
+  ⑤ 업종 순위: 네 기간 등락률을 한 표에 두고 고른 기간순으로 세운다. 코스피·코스닥 지수는 순위 없는 기준 줄이다.
+     대·중 분류 표기, 일봉은 두 번에 나눠 받는다, 개장 전 가짜 당일 봉은 버린다.
   ⑥ 표 폭은 135열 이하([[terminal-table-width]]).
 """
+import io
 import os
 import sys
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
+import pytest
 from rich.console import Console
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import api  # noqa: E402
 import config  # noqa: E402
+from core.vivid_colors import VIVID_256  # noqa: E402
 from modules import analysis  # noqa: E402
 from modules.manage import kis_rankings as KR  # noqa: E402
 
@@ -271,8 +275,9 @@ def _master(market):
 
 
 SECTOR_NAMES = {"0027": "제조", "0013": "전기·전자", "0021": "금융", "1009": "제조", "1028": "전기·전자",
-                "1006": "일반서비스"}
-GROWTH = {"0013": 0.02, "0027": 0.01, "0021": -0.01, "1009": 0.0, "1028": 0.03}   # 1006 은 조회 실패
+                "1006": "일반서비스", "0001": "종합", "1001": "KOSDAQ"}
+GROWTH = {"0013": 0.02, "0027": 0.01, "0021": -0.01, "1009": 0.0, "1028": 0.03,   # 1006 은 조회 실패
+          "0001": 0.005, "1001": -0.002}
 
 
 def _weekdays_back(start, n):
@@ -319,7 +324,7 @@ def test_업종_순위는_등락률순이고_분류를_적는다():
     fake, _ = _index_api()
     ok, text = _sectors(["1", ""], fake)
     assert ok is True
-    order = [ln for ln in text.splitlines() if "%" in ln and ("코스피" in ln or "코스닥" in ln)]
+    order = [ln for ln in text.splitlines() if "%" in ln and ("코스피 " in ln or "코스닥 " in ln) and "지수" not in ln]
     assert [("+3.00%" in order[0]), ("+2.00%" in order[1]), ("-1.00%" in order[-1])] == [True, True, True]
     assert "코스닥 중 · 제조" in order[0] and "전기·전자" in order[0]
     assert "코스피 대" in _line(text, "금융", "%")
@@ -329,12 +334,89 @@ def test_업종_순위는_등락률순이고_분류를_적는다():
     assert max(len(ln) for ln in text.splitlines()) <= 135
 
 
-def test_3개월은_두_번에_나눠_받는다():
+def test_네_기간_등락률을_한_줄에_보인다():
+    """기간 하나만 보이면 꾸준히 오른 업종과 급락 뒤 반등한 업종이 구분되지 않는다."""
     fake, calls = _index_api()
-    _, text = _sectors(["4", ""], fake)
-    assert "63거래일 전 종가 대비" in text
+    _, text = _sectors(["1", ""], fake)
+    line = _line(text, "전기·전자", "코스피 중")
+    pos = [line.index(f"{(1.02 ** n - 1) * 100:+.2f}%") for n in (1, 5, 21, 63)]
+    assert pos == sorted(pos), "1일·1주·1개월·3개월 순서"
     assert calls.count("0013") == 2, "한 번에 50행이라 64행이 필요한 3개월은 두 번 부른다"
-    assert f"{(1.02 ** 63 - 1) * 100:+.2f}%" in text
+
+
+def test_고른_기간의_등락률순으로_세운다():
+    """1일은 반등(+), 3개월은 급락(−)인 업종이 기간에 따라 자리를 바꾼다."""
+    base, _ = _index_api()
+
+    def fake(*a, params=None, **k):
+        res = base(*a, params=params, **k)
+        if params["FID_INPUT_ISCD"] == "0021" and res["rt_cd"] == "0":
+            for r in res["output2"]:             # 금융: 오늘만 +10%, 그 전에는 줄곧 두 배 값
+                r["bstp_nmix_prpr"] = "110" if r["stck_bsop_date"] == "20261207" else (
+                    "100" if r["stck_bsop_date"] >= "20261130" else "200")
+        return res
+
+    def rank(pick):
+        _, text = _sectors([pick, ""], fake)
+        return _line(text, "금융", "%").split()[0], text
+    first, text = rank("1")
+    assert first == "1" and "1일 등락률순" in text
+    last, text = rank("4")
+    assert last == "5" and "3개월 등락률순" in text and "63거래일 전 종가 대비" in text
+
+
+@pytest.mark.parametrize("pick, label", [("1", "1일"), ("3", "1개월")])
+def test_기준_기간의_열_제목만_노란색이다(pick, label):
+    fake, _ = _index_api()
+    buf = io.StringIO()
+    console = Console(file=buf, force_terminal=True, color_system="256", width=135, theme=config.CONSOLE_THEME)
+    with patch.object(api, "call_api", fake), \
+         patch.object(analysis, "_get_master_stock_list", _master), \
+         patch.object(api, "_before_krx_regular_open", lambda: False), \
+         patch.object(KR, "_my_codes", lambda: (set(), set())), \
+         patch.object(config, "console", console), \
+         patch("modules.manage.kis_rankings.Prompt.ask", side_effect=[pick, ""]):
+        KR.show_sector_rankings(now=MON_1030)
+    header = next(ln for ln in buf.getvalue().splitlines() if "▼" in ln)
+    yellow = f"38;5;{VIVID_256[3]}m"
+    assert header.count(yellow) == 1 and header.split(yellow)[1].startswith(f"{label} ▼")
+
+
+def test_코스피_코스닥_지수를_순위_없는_기준_줄로_맨_위에_둔다():
+    fake, _ = _index_api()
+    _, text = _sectors(["1", ""], fake)
+    rows = [ln for ln in text.splitlines() if "%" in ln]
+    assert rows[0].split()[:2] == ["코스피", "지수"] and "+0.50%" in rows[0]
+    assert rows[1].split()[:2] == ["코스닥", "지수"] and "-0.20%" in rows[1]
+    assert rows[2].split()[0] == "1", "업종 번호는 지수와 상관없이 1부터"
+
+
+def test_지수를_못_받으면_말하고_업종은_그린다():
+    base, _ = _index_api()
+
+    def fake(*a, params=None, **k):
+        if params["FID_INPUT_ISCD"] == "1001":
+            return {"rt_cd": "1", "msg_cd": "X", "msg1": "실패"}
+        return base(*a, params=params, **k)
+    ok, text = _sectors(["1", ""], fake)
+    assert ok is True and "코스닥 지수를 받지 못해" in text
+    assert "1개 업종은 일봉을 받지 못해" in text, "지수 실패를 업종 실패로 세지 않는다"
+
+
+def test_둘째_조회만_실패하면_3개월_칸만_비운다():
+    """1일 순위를 보려는데 3개월용 추가 조회가 실패했다고 업종이 통째로 빠지면 안 된다."""
+    base, _ = _index_api()
+
+    def fake(*a, params=None, **k):
+        if params["FID_INPUT_ISCD"] == "0013" and params["FID_INPUT_DATE_2"] != "20261207":
+            return {"rt_cd": "1", "msg_cd": "X", "msg1": "실패"}
+        return base(*a, params=params, **k)
+    _, text = _sectors(["1", ""], fake)
+    line = _line(text, "전기·전자", "코스피 중")
+    assert "+2.00%" in line and line.count("%") == 3 and " - " in line
+    assert "'-'" in text, "빈칸의 뜻을 밝힌다"
+    _, text = _sectors(["4", ""], fake)
+    assert "2개 업종은 일봉을 받지 못해" in text, "고른 기간을 못 재면 순위에 넣을 수 없다"
 
 
 def test_개장_전_가짜_당일_봉은_버린다():

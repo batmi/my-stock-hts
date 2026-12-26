@@ -19,7 +19,9 @@
    상위 100×2(_PREV_TOP_N)를 후보에 더한다. 처음엔 50×2 였는데, 12-11 한 번·12-17 장중 두 번의 실측
    (tools/kis_rank_probe.py recall)에서 50×2 는 매번 상위 15 중 두 종목 이상을 놓쳤고(순위별 13~15개),
    100×2 는 세 번 모두 여섯 순위 15/15 였다. 1~5위 순서는 둘 다 정답과 같았다. 후보는 약 50종목 는다.
- · 업종 = 한투 업종 일봉(FHKUP03500100)을 업종마다 한 번(한 번에 50행이라 3개월만 두 번). 업종 목록과
+ · 업종 = 한투 업종 일봉(FHKUP03500100)을 업종마다 두 번(한 번에 50행인데 3개월에 64행이 든다). 네 기간을
+   한 표에 두는 것은 기간 하나로는 꾸준히 오른 업종과 급락 뒤 반등한 업종이 구분되지 않아서다(12-24 1개월 순위로
+   나란한 코스피 기계·장비 +23.5%, 의료·정밀기기 +22.8% 가 3개월은 −30.4%, +13.8%). 업종 목록과
    구성 종목은 한투 종목 마스터의 지수업종 대·중분류(소분류는 전부 비어 있다) = KRX 업종지수 분류다.
    업종 구분별 전체시세(FHPUP02140000)는 코스닥에서 호출마다 다른 100행이 섞여 와 쓰지 않는다.
 
@@ -54,6 +56,7 @@ _ESTIMATE = {"frgn": ("1", "frgn_ntby_tr_pbmn", (9, 40), "09:30·11:20·13:20·1
              "orgn": ("2", "orgn_ntby_tr_pbmn", (10, 10), "10:00·11:20·13:20·14:30")}
 _INVESTORS = (("frgn", "외국인"), ("orgn", "기관"), ("prsn", "개인"))
 _DURATIONS = (("1", "1일", 1), ("2", "1주", 5), ("3", "1개월", 21), ("4", "3개월", 63))
+_INDICES = (("0001", "코스피 지수"), ("1001", "코스닥 지수"))   # 업종 순위의 기준 줄
 _PAGE_ROWS = 50                        # 업종 일봉 한 번에 오는 행 수(실측)
 
 
@@ -266,7 +269,9 @@ def _master_members():
 
 
 def _sector_series(code, need, today):
-    """업종 일봉 [(날짜, 종가, 거래대금 백만원)] 최신 먼저와 업종명. need 행이 찰 때까지 최대 두 번. 못 받으면 (None, 이름)."""
+    """업종 일봉 [(날짜, 종가, 거래대금 백만원)] 최신 먼저와 업종명. need 행이 찰 때까지 최대 두 번.
+
+    첫 조회를 못 받으면 (None, 이름). 둘째만 못 받으면 받은 데까지 준다 — 짧은 기간은 그것으로 잴 수 있다."""
     url = constants.API_URLS["DOMESTIC"]["QUOTATIONS"]["INDEX_CHART"]
     start = (datetime.strptime(today, "%Y%m%d") - timedelta(days=200)).strftime("%Y%m%d")
     rows, name, end = [], "", today
@@ -275,7 +280,9 @@ def _sector_series(code, need, today):
                                           "FID_INPUT_DATE_1": start, "FID_INPUT_DATE_2": end,
                                           "FID_PERIOD_DIV_CODE": "D"}, "index_chart")
         if res is None:
-            return None, name
+            if not rows:
+                return None, name
+            break
         head = res.get('output1')
         name = name or (str(head.get('hts_kor_isnm') or '').strip() if isinstance(head, dict) else "")
         page = [r for r in (_dict_rows(res.get('output2')) or []) if r.get('stck_bsop_date')]
@@ -289,6 +296,12 @@ def _sector_series(code, need, today):
     if series and series[0][0] == today and api._before_krx_regular_open():
         series = series[1:]
     return series, name
+
+
+def _period_rates(series):
+    """일봉 → {거래일 수: 등락률}. 못 받았거나 그 기간만큼 일봉이 없으면 None."""
+    series = series or []
+    return {n: (series[0][1] / series[n][1] - 1 if len(series) > n else None) for _, _, n in _DURATIONS}
 
 
 def _show_members(code, sector_name, members, watch, held, limit=20):
@@ -317,12 +330,12 @@ def _show_members(code, sector_name, members, watch, held, limit=20):
 
 
 def show_sector_rankings(now=None):
-    """KRX 업종지수(대·중분류) 기간 등락률 순위 → 번호를 고르면 구성 종목."""
+    """KRX 업종지수(대·중분류)의 네 기간 등락률을 고른 기간순으로 → 번호를 고르면 구성 종목."""
     config.console.print("\n[bold cyan][업종 등락 순위] (한투 · KRX 업종지수 대·중분류)[/bold cyan]")
     config.console.print("[dim]KRX 업종 분류라 토스 섹터와 다르고, 매매 판단(방어주 배제 등)에는 쓰지 않습니다.[/dim]\n")
     keys = [k for k, _, _ in _DURATIONS]
     config.console.print("  ".join(f"[{k}] {lab}" for k, lab, _ in _DURATIONS))
-    pick = Prompt.ask("기간", choices=keys, default="1")
+    pick = Prompt.ask("순위 기준 기간", choices=keys, default="1")
     dlabel, n = next((lab, n) for k, lab, n in _DURATIONS if k == pick)
     today = (now or datetime.now()).strftime("%Y%m%d")
 
@@ -333,44 +346,64 @@ def show_sector_rankings(now=None):
         return False
 
     codes = sorted(depth)
-    results, failed, sector_names = [], [], {}
+    results, failed, sector_names, indices = [], [], {}, []
     with _progress() as progress:
-        task = progress.add_task(f"[cyan]업종 일봉 조회 중 ({len(codes)}개)...[/cyan]", total=len(codes) + 1)
+        task = progress.add_task(f"[cyan]업종 일봉 조회 중 ({len(codes)}개)...[/cyan]",
+                                 total=len(_INDICES) + len(codes) + 1)
+        need = max(d for _, _, d in _DURATIONS) + 1
+        for code, label in _INDICES:
+            series, _ = _sector_series(code, need, today)
+            progress.advance(task)
+            indices.append((label, series))
         for code in codes:
-            series, name = _sector_series(code, n + 1, today)
+            series, name = _sector_series(code, need, today)
             progress.advance(task)
             sector_names[code] = name or code
-            now_close = base_close = None
-            if series is not None and len(series) > n:
-                now_close, base_close = series[0][1], series[n][1]
-            if series is None or not now_close or not base_close:
+            rates = _period_rates(series)
+            if rates[n] is None:
                 failed.append(code)
                 continue
-            results.append((code, now_close / base_close - 1, series[0][2], series[0][0]))
+            results.append((code, rates, series[0][2], series[0][0]))
         watch, held = _my_codes()
         progress.advance(task)
     if not results:
         config.console.print("[red]업종 일봉을 하나도 받지 못했습니다 — '순위 없음'이 아닙니다.[/red]")
         return False
 
-    results.sort(key=lambda x: -x[1])
+    results.sort(key=lambda x: -x[1][n])
     last = max(r[3] for r in results)
     basis = "전 거래일 종가 대비" if n == 1 else f"{n}거래일 전 종가 대비"
-    table = Table(title=f"{dlabel} 등락률 ({_mmdd(last)} 기준 · {basis})", title_justify="left",
+    table = Table(title=f"{dlabel} 등락률순 ({_mmdd(last)} 기준 · {basis})", title_justify="left",
                   box=box.SIMPLE_HEAVY, header_style="bold")
     table.add_column("#", justify="right", width=3)
     table.add_column("업종", width=16, no_wrap=True)
     table.add_column("분류", width=18, no_wrap=True)
-    table.add_column("등락률", justify="right", width=9)
+    for _, lab, d in _DURATIONS:
+        table.add_column(f"[bold yellow]{lab} ▼[/]" if d == n else lab, justify="right", width=9)
     table.add_column("거래대금(당일)", justify="right", width=14)
     table.add_column("종목 수", justify="right", width=7)
-    for i, (code, rate, value, _) in enumerate(results):
+
+    def cells(rates, value):
+        return [_rate(rates[d]) for _, _, d in _DURATIONS] + [_won(value * 1e6 if value is not None else None)]
+
+    #  지수는 순위에 넣지 않고 맨 위에 둔다 — 업종이 시장보다 강한지 견주는 기준이다.
+    for label, series in indices:
+        if series:
+            table.add_row("", f"[bold]{label}[/bold]", "", *cells(_period_rates(series), series[0][2]), "")
+    table.add_section()
+    for i, (code, rates, value, _) in enumerate(results):
         cls = f"{'코스피' if code.startswith('0') else '코스닥'} {depth.get(code, '')}"
         if depth.get(code) == '중' and parent.get(code):
             cls += f" · {sector_names.get(parent[code], '')}"
-        table.add_row(str(i + 1), sector_names[code], f"[dim]{cls}[/dim]", _rate(rate),
-                      _won(value * 1e6 if value is not None else None), str(len(members.get(code, []))))
+        table.add_row(str(i + 1), sector_names[code], f"[dim]{cls}[/dim]", *cells(rates, value),
+                      str(len(members.get(code, []))))
     config.console.print(table)
+    for label, series in indices:
+        if not series:
+            config.console.print(f"[yellow]{label}를 받지 못해 기준 줄에서 빠졌습니다.[/yellow]")
+    if any(v is None for _, rates, _, _ in results for v in rates.values()) \
+            or any(v is None for _, series in indices if series for v in _period_rates(series).values()):
+        config.console.print("[yellow]등락률 '-' 는 그 기간의 일봉을 받지 못한 칸입니다(변동 없음이 아닙니다).[/yellow]")
     if failed:
         config.console.print(f"[yellow]{len(failed)}개 업종은 일봉을 받지 못해 빠졌습니다: "
                              f"{', '.join(sector_names.get(c, c) for c in failed)}[/yellow]")
