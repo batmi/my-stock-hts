@@ -2,10 +2,12 @@
 
 여기 쓰는 비밀값 모양은 전부 이어 붙여 만든다 — 그대로 적으면 이 파일이 검사에 걸린다.
 """
+import os
 import subprocess
 
 import pytest
 
+from tests import conftest as test_conftest
 from tools import check_secrets as cs
 
 BOT = "123456789" + ":" + "A" * 35
@@ -24,7 +26,11 @@ def _add(repo, name, text):
 
 def test_tracked_files_hold_no_secrets():
     """실패 문구에는 위치와 변수 이름만 나온다(값은 찍지 않는다)."""
-    assert cs.check_tracked(cs.load_secrets()) == []
+    # tests/conftest.py 의 fake_session_env 픽스처가 os.environ 에 넣은 가짜 키/계좌값은
+    # ~/.htsrc 가 없는 CI·클린 환경에서 load_secrets() 에 섞여 테스트 파일 자체를 오탐한다.
+    fake_env = {**test_conftest._FAKE_SESSION_ENV, **test_conftest._FAKE_SERVICE_ENV_DEFAULTS}
+    clean_env = {k: v for k, v in os.environ.items() if fake_env.get(k) != v}
+    assert cs.check_tracked(cs.load_secrets(environ=clean_env)) == []
 
 
 @pytest.mark.parametrize("text", [

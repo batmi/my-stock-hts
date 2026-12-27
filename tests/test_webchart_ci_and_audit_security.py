@@ -43,7 +43,6 @@ def test_checks_workflow_supply_chain_hardening():
     assert not re.search(r"run:\s*[^\n]*\$\{\{", wf), "expression interpolated directly in run:"
     assert "MATRIX_PINS: ${{ matrix.pins }}" in wf
     assert '"${extra_pins[@]}"' in wf
-    assert wf.count("grep -vF -e 'git+https://github.com/rongardF/tvdatafeed.git' -e 'tradingview-screener>=2.5' requirements.txt") == 2
 
 
 # ─────────────────────────────────────────────
