@@ -170,6 +170,7 @@ def test_새_엔드포인트는_스펙의_한도_그룹으로_부른다():
         toss_api.get_sectors()
         toss_api.get_sector_rankings("TOP_GAINERS", "KR", "1w")
         toss_api.get_sector_stocks("100", "KR")
+        toss_api.get_sector("100", "KR")
     calls = m.call_args_list
     tx = calls[0]
     assert tx[0][1] == "/api/v1/transactions" and tx[1]["group"] == "TRANSACTION"
@@ -180,6 +181,8 @@ def test_새_엔드포인트는_스펙의_한도_그룹으로_부른다():
     assert calls[2][1]["group"] == "SECTOR"
     assert calls[3][0][1] == "/api/v1/sectors/rankings" and calls[3][1]["group"] == "SECTOR_RANKING"
     assert calls[4][0][1] == "/api/v1/sectors/100/stocks" and calls[4][1]["group"] == "SECTOR"
+    assert calls[5][0][1] == "/api/v1/sectors/100" and calls[5][1]["group"] == "SECTOR"
+    assert calls[5][1]["params"] == {"marketCountry": "KR"}
     assert all(c[1].get("account") is False for c in calls[1:]), "시세성 조회에 계좌 헤더를 붙이지 않는다"
 
 

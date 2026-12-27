@@ -2,7 +2,8 @@
 """[6-9] 투자자 순매수 · 섹터 순위 (토스 Open API 1.2.28). 한투 모드는 kis_rankings 가 같은 자리를 채운다.
 
 - 투자자별 순매수·순매도 상위: 외국인·기관·개인 각각, KRX·NXT 통합 거래액
-- 섹터 등락 순위: 토스 자체 섹터 분류의 기간 등락률 상위 → 구성 종목(시가총액순)
+- 섹터 등락 순위: 토스 자체 섹터 분류의 기간 등락률 상위 30 → 구성 종목(시가총액순). 한투판처럼 네 기간
+  등락률과 코스피·코스닥 지수를 한 표에 둔다. 순위 API 는 고른 기간 하나만 주므로 나머지는 섹터 상세로 채운다.
 
 [화면 전용이다 — 판단에 넣지 않는다]
  · 투자자 랭킹은 **최신 영업일만** 준다(과거 날짜 조회 없음). 과거를 못 받으니 백테스트로 검증할 수
@@ -244,7 +245,7 @@ def _show_sector_stocks(sector_id, sector_name, watch, held, limit=20):
     table.add_column("#", justify="right", width=3)
     table.add_column("종목", width=24, no_wrap=True)
     table.add_column("시가총액", justify="right", width=10)
-    table.add_column("거래대금(당일)", justify="right", width=12)
+    table.add_column("거래대금(당일)", justify="right", width=14)
     table.add_column("", width=4)
     for i, s in enumerate(stocks[:limit]):
         code = str(s.get('symbol') or '')
@@ -253,18 +254,44 @@ def _show_sector_stocks(sector_id, sector_name, watch, held, limit=20):
     config.console.print(table)
 
 
-def show_sector_rankings():
-    """토스 섹터 등락률 상위(대·중분류) → 번호를 고르면 구성 종목. 폭 ≈ 85열."""
+def _sector_rates(sector_id):
+    """섹터 상세 → {duration: 등락률(데이터가 없는 기간은 None)}. 받지 못했거나 해석 못 하면 None."""
     from brokers import toss_api
+    try:
+        res = toss_api.get_sector(sector_id, "KR")
+    except toss_api.TossApiError as e:
+        logger.debug(f"[토스 섹터] {sector_id} 상세 조회 실패: {e}")
+        return None
+    perf = res.get('performance') if isinstance(res, dict) else None
+    rows = _dict_rows(perf.get('changeRates')) if isinstance(perf, dict) else None
+    if rows is None:
+        return None
+    return {r.get('duration'): _num(r.get('changeRate')) for r in rows}
+
+
+def _index_rates(code):
+    """지수 일봉 → {거래일 수: 등락률}(한투판과 같은 계산). 일봉을 못 받으면 None."""
+    from modules.manage.kis_rankings import _period_rates
+    df = api.get_domestic_index_chart(code)
+    if df is None or df.empty:
+        return None
+    series = [(d, c, None) for d, c in zip(df['date'], df['close']) if c > 0]
+    return _period_rates(series[::-1]) if series else None
+
+
+def show_sector_rankings():
+    """토스 섹터(대·중분류)의 네 기간 등락률을 고른 기간 상위순으로 → 번호를 고르면 구성 종목. 폭 ≈ 120열."""
+    from brokers import toss_api
+    from modules.manage.kis_rankings import _DURATIONS as _INDEX_DAYS, _INDICES
     config.console.print("\n[bold cyan][섹터 등락 순위] (토스 자체 섹터 분류 · 국내)[/bold cyan]")
     config.console.print("[dim]토스 분류이며 한 종목이 여러 섹터에 속합니다. 현재 분류만 제공되어 매매 판단"
                          "(방어주 배제 등)에는 쓰지 않습니다.[/dim]\n")
     keys = [k for k, _, _ in _DURATIONS]
     menu = "  ".join(f"[{k}] {lab}" for k, _, lab in _DURATIONS)
     config.console.print(menu)
-    pick = Prompt.ask("기간", choices=keys, default="1")
+    pick = Prompt.ask("순위 기준 기간", choices=keys, default="1")
     duration, dlabel = next((d, lab) for k, d, lab in _DURATIONS if k == pick)
-    #  순위 → 섹터 분류 → 보유 잔고(표식용), 세 번을 차례로 부른다. 기간 질문은 진행바 앞에 둔다.
+    #  순위 → 섹터 분류 → 보유 잔고(표식용) → 지수 → 섹터마다 상세. 기간 질문은 진행바 앞에 둔다.
     with _progress() as progress:
         task = progress.add_task("[cyan]섹터 순위 조회 중...[/cyan]", total=3)
         try:
@@ -281,28 +308,57 @@ def show_sector_rankings():
             config.console.print("[yellow]이 기간에는 집계된 섹터 순위가 없습니다.[/yellow]")
             return True
 
+        rows = rows[:30]
+        progress.update(task, total=3 + len(_INDICES) + len(rows),
+                        description=f"[cyan]섹터별 기간 등락률 조회 중 ({len(rows)}개)...[/cyan]")
         index = _sector_index()
         progress.advance(task)
         watch, held = _my_codes()
         progress.advance(task)
+        indices = []
+        for code, label in _INDICES:
+            indices.append((label, _index_rates(code)))
+            progress.advance(task)
+        rates = []
+        for r in rows:
+            got = _sector_rates(str(r.get('sectorId')))
+            #  순위를 매긴 값을 그대로 보인다(상세와 조회 시각이 달라 줄 순서와 어긋날 수 있다). 다만 순위는
+            #  데이터가 없는 섹터도 0 으로 주므로, 상세가 '없음'이라고 한 칸은 비운다.
+            if got is None or got.get(duration) is not None:
+                got = {**(got or {}), duration: _num(r.get('changeRate'))}
+            rates.append(got)
+            progress.advance(task)
 
-    rows = rows[:30]
-    table = Table(title=f"{dlabel} 등락률 상위", title_justify="left", box=box.SIMPLE_HEAVY, header_style="bold")
+    table = Table(title=f"{dlabel} 등락률 상위 {len(rows)}", title_justify="left", box=box.SIMPLE_HEAVY,
+                  header_style="bold")
     table.add_column("#", justify="right", width=3)
     table.add_column("섹터", width=20, no_wrap=True)
     table.add_column("분류", width=16, no_wrap=True)
-    table.add_column("등락률", justify="right", width=9)
-    table.add_column("거래대금", justify="right", width=12)
+    for _, d, lab in _DURATIONS:
+        table.add_column(f"[bold yellow]{lab} ▼[/]" if d == duration else lab, justify="right", width=9)
+    table.add_column(f"거래대금({dlabel})", justify="right", width=15)      # 고른 기간의 누적이다
     table.add_column("시가총액", justify="right", width=10)
-    for r in rows:
+    #  지수는 순위에 넣지 않고 맨 위에 둔다 — 섹터가 시장보다 강한지 견주는 기준이다.
+    for label, by_days in indices:
+        if by_days:
+            table.add_row("", f"[bold]{label}[/bold]", "", *[_rate(by_days[n]) for _, _, n in _INDEX_DAYS], "", "")
+    table.add_section()
+    for r, got in zip(rows, rates):
         depth, parent = index.get(str(r.get('sectorId')), (None, ''))
         cls = _DEPTH_LABEL.get(depth, "")
         if parent:
             cls = f"{cls} · {parent}" if cls else parent
         table.add_row(str(r.get('rank', '')), str(r.get('name', '')), f"[dim]{cls}[/dim]",
-                      _rate(r.get('changeRate')), _won(r.get('tradingAmount')),
+                      *[_rate(got.get(d)) for _, d, _ in _DURATIONS], _won(r.get('tradingAmount')),
                       _won(r.get('marketCapitalization')))
     config.console.print(table)
+    for label, by_days in indices:
+        if not by_days:
+            config.console.print(f"[yellow]{label}를 받지 못해 기준 줄에서 빠졌습니다.[/yellow]")
+    if any(got.get(d) is None for got in rates for _, d, _ in _DURATIONS) \
+            or any(v is None for _, by_days in indices if by_days for v in by_days.values()):
+        config.console.print("[yellow]등락률 '-' 는 그 기간 값을 받지 못했거나 토스에 데이터가 없는 칸입니다"
+                             "(변동 없음이 아닙니다).[/yellow]")
 
     choices = [str(r.get('rank')) for r in rows if r.get('rank') is not None]
     while True:

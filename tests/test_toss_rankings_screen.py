@@ -5,6 +5,7 @@
   ② 응답을 해석하지 못하면 '순위 없음'이 아니라 '받지 못했다'고 말한다([[unknown-vs-empty]]).
   ③ 표 폭은 2-1 종목 시세 표(135열)보다 좁다([[terminal-table-width]]) — 금액이 '…'로 잘리면 표가 쓸모없다.
   ④ 토스 모드가 아니면 메뉴는 회색(선택 불가)이다([[menu-disabled-greyed]]).
+  ⑤ 섹터 순위: 한투판처럼 네 기간 등락률과 코스피·코스닥 지수 기준 줄을 한 표에 둔다.
 """
 import io
 import os
@@ -12,11 +13,13 @@ import re
 import sys
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 from rich.console import Console
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import api  # noqa: E402
 import config  # noqa: E402
 from brokers import toss_api  # noqa: E402
 from core.vivid_colors import VIVID_256  # noqa: E402
@@ -38,6 +41,26 @@ def _ranking_payload():
         "individual": blk("2026-10-19T20:17:53+09:00", [("122630", "86500000000")],
                           [("005930", "120400000000")]),
     }
+
+
+def _detail(sector_id, market="KR"):
+    """섹터 상세 흉내 — 반도체는 네 기간 모두, 스마트폰 부품은 3개월 데이터가 없다."""
+    vals = {"100": ("0.0181", "0.0412", "-0.0231", "0.1188"),
+            "42": ("-0.0123", "0.0305", "0.0777", None)}[sector_id]
+    return {"sectorId": sector_id, "performance": {"changeRates": [
+        {"duration": d, "changeRate": v} for d, v in zip(("1d", "1w", "1mo", "3mo"), vals)]}}
+
+
+def _index_chart(code):
+    """지수 일봉 흉내(오래된 날 먼저) — 코스피는 하루 +0.5%, 코스닥은 하루 −0.2%."""
+    g = {"0001": 0.005, "1001": -0.002}[code]
+    return pd.DataFrame({"date": [f"D{i:03d}" for i in range(80)], "close": [100 * (1 + g) ** i for i in range(80)]})
+
+
+@pytest.fixture(autouse=True)
+def _sector_sources(monkeypatch):
+    monkeypatch.setattr(toss_api, "get_sector", _detail, raising=False)
+    monkeypatch.setattr(api, "get_domestic_index_chart", _index_chart)
 
 
 def _render(fn, *a, **k):
@@ -135,7 +158,7 @@ def test_섹터_순위는_분류와_모르는_거래대금을_구분해_보인�
     assert "중 · IT 하드웨어" in text
     assert "+1.79%" in text and "-1.23%" in text
     row2 = next(ln for ln in text.splitlines() if "스마트폰 부품" in ln and "%" in ln)
-    assert re.search(r"-1\.23%\s+-\s+9\.80조", row2), f"모르는 거래대금을 0 으로 찍었다: {row2}"
+    assert re.search(r"\s-\s+9\.80조", row2), f"모르는 거래대금을 0 으로 찍었다: {row2}"
     assert "2.41조" in text, "1조가 넘는 금액은 조 단위로 보인다"
     assert max(len(ln) for ln in text.splitlines()) <= 135
 
@@ -155,6 +178,7 @@ def test_섹터를_고르면_구성_종목을_시총순으로_보인다():
     assert m.call_args[0] == ("100", "KR")
     assert "표의 번호를 입력하세요" in text
     assert "반도체 구성 종목" in text and "388.04조" in text and "1.04조" in text
+    assert "거래대금(당일)" in text, "열 제목이 '…'로 잘리지 않는다"
 
 
 def test_구성_종목_이름이_null_이면_코드만_찍는다():
@@ -292,7 +316,7 @@ def test_조회_동안_진행바가_돌고_끝까지_찬다():
         _, t2 = _render(TR.show_sector_rankings)
     descs = [d for d, _, _ in seen]
     assert any("투자자별 순위 조회" in d for d in descs)
-    assert any("섹터 순위 조회" in d for d in descs)
+    assert any("섹터별 기간 등락률 조회" in d for d in descs)
     assert any("반도체 구성 종목 조회" in d for d in descs)
     assert all(done == total for _, done, total in seen), f"진행바가 끝까지 차지 않았다: {seen}"
     assert "조회 중" not in t1 + t2, "진행바는 끝나면 지운다(transient)"
@@ -309,3 +333,72 @@ def test_표_제목의_투자자_이름만_노란_글씨로_강조한다(name):
     yellow = f"38;5;{VIVID_256[3]}m"
     assert head.endswith(yellow), "이름 바로 앞에서 노란색이 켜진다"
     assert yellow not in rest, "날짜·기준 설명은 본문색 그대로다"
+
+
+def _sector_screen(pick="1", payload=None):
+    with patch.object(toss_api, "get_sector_rankings", return_value=payload or _sector_payload()), \
+         patch.object(toss_api, "get_sectors", return_value=_sectors()), \
+         patch("modules.manage.toss_rankings.Prompt.ask", side_effect=[pick, ""]):
+        return _render(TR.show_sector_rankings)
+
+
+def _row(text, name):
+    return next(ln for ln in text.splitlines() if name in ln and "%" in ln)
+
+
+def test_섹터의_네_기간_등락률을_한_줄에_보인다():
+    ok, text = _sector_screen()
+    assert ok is True
+    #  1일은 순위를 매긴 값(+1.79%)이다 — 상세(+1.81%)를 쓰면 줄 순서와 어긋날 수 있다.
+    assert re.search(r"\+1\.79%\s+\+4\.12%\s+-2\.31%\s+\+11\.88%", _row(text, "반도체"))
+    header = next(ln for ln in text.splitlines() if "▼" in ln)
+    assert re.search(r"1일 ▼\s+1주\s+1개월\s+3개월\s+거래대금\(1일\)", header)
+    assert max(len(ln) for ln in text.splitlines()) <= 135 and "…" not in text
+
+
+def test_고른_기간의_열에_순위_값을_두고_거래대금도_그_기간이라고_적는다():
+    _, text = _sector_screen(pick="3")
+    assert re.search(r"\+1\.81%\s+\+4\.12%\s+\+1\.79%\s+\+11\.88%", _row(text, "반도체"))
+    assert "1개월 ▼" in text and "거래대금(1개월)" in text
+
+
+def test_지수를_순위_없는_기준_줄로_맨_위에_둔다():
+    _, text = _sector_screen()
+    rows = [ln for ln in text.splitlines() if "%" in ln]
+    assert rows[0].split()[:2] == ["코스피", "지수"]
+    want = [f"{((1.005 ** n) - 1) * 100:+.2f}%" for n in (1, 5, 21, 63)]
+    assert rows[0].split()[2:] == want, "한투판과 같은 1·5·21·63 거래일 전 종가 대비"
+    assert rows[1].split()[:2] == ["코스닥", "지수"] and "-0.20%" in rows[1]
+    assert rows[2].split()[0] == "1"
+
+
+def test_지수를_못_받으면_말하고_섹터는_그린다(monkeypatch):
+    monkeypatch.setattr(api, "get_domestic_index_chart",
+                        lambda code: _index_chart(code) if code == "0001" else pd.DataFrame())
+    ok, text = _sector_screen()
+    assert ok is True and "코스닥 지수를 받지 못해" in text and "반도체" in text
+
+
+@pytest.mark.parametrize("broken", [toss_api.TossApiError("rate-limit-exceeded", "한도", 429), None,
+                                    {"performance": None}, {"performance": {"changeRates": ["x"]}}])
+def test_섹터_상세를_못_받으면_고른_기간만_채우고_나머지는_비운다(monkeypatch, broken):
+    def detail(sector_id, market="KR"):
+        if sector_id != "100":
+            return _detail(sector_id)
+        if isinstance(broken, Exception):
+            raise broken
+        return broken
+    monkeypatch.setattr(toss_api, "get_sector", detail, raising=False)
+    ok, text = _sector_screen()
+    assert ok is True
+    assert re.search(r"\+1\.79%\s+-\s+-\s+-\s+2\.41조", _row(text, "반도체"))
+    assert "변동 없음이 아닙니다" in text
+
+
+def test_순위가_0_으로_준_데이터_없음을_변동_없음으로_찍지_않는다():
+    """순위 API 는 데이터가 없는 섹터도 changeRate 0 으로 준다. 상세의 null 이 '없음'을 알려 준다."""
+    payload = _sector_payload()
+    payload["rankings"][1]["changeRate"] = "0"
+    _, text = _sector_screen(pick="4", payload=payload)
+    row = _row(text, "스마트폰 부품")
+    assert "+0.00%" not in row and re.search(r"\+7\.77%\s+-\s", row)

@@ -564,10 +564,21 @@ def get_sector_rankings(rank_type="TOP_GAINERS", market_country="KR", duration="
 
     {rankings:[{rank,sectorId,name,changeRate,tradingAmount,marketCapitalization,currency}]}
     대·중분류만 나온다. 금액은 US 도 원화 환산값. tradingAmount·marketCapitalization 은 null 일 수 있다.
+    tradingAmount 는 당일이 아니라 duration 동안의 누적이다. changeRate 는 데이터가 없는 섹터도 0 으로 온다.
     """
     return _request("GET", "/api/v1/sectors/rankings", group="SECTOR_RANKING",
                     params={"type": rank_type, "marketCountry": market_country,
                             "duration": duration}, account=False)
+
+
+def get_sector(sector_id, market_country="KR"):
+    """섹터 상세(1.2.28) — 기간별 등락률(소수 비율)을 한 번에 준다.
+
+    {sectorId,name,depth,parentSectorId,summary,performance:{changeRates:[{duration,changeRate}]}}
+    duration 은 1d·1w·1mo·3mo·6mo·1y 여섯 건. 데이터가 없는 기간은 null 이다(랭킹은 같은 경우를 0 으로 준다).
+    """
+    return _request("GET", f"/api/v1/sectors/{sector_id}", group="SECTOR",
+                    params={"marketCountry": market_country}, account=False)
 
 
 def get_sector_stocks(sector_id, market_country="KR"):
