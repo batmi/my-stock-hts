@@ -13,7 +13,9 @@
    확인해 순위를 매긴다. 12-04 실측: 거래대금 상위 300×2 를 정답으로 두면 개인·외국인·기관 순매수·순매도
    여섯 순위 모두 상위 15 중 14~15개가 맞고 1~5위는 순서까지 같았다(후보 약 190종목, 조회 약 15초).
    종목별 조회는 '당일 데이터는 장 종료 후 제공'(한투 문서)이고 KRX 확정은 18시경이라, 거래일 18시 전에는
-   직전 거래일 행을 쓴다(_SETTLED_HOUR — 장 종료 직후 언제 채워지는지는 아직 재 보지 않았다).
+   직전 거래일 행을 쓴다(_SETTLED_HOUR). 18시 값도 최종은 아니다 — 12-28 실측에서 18:01 값이 20:02 까지 그대로다가
+   20:12 에 189종목 중 185종목이 바뀌었고(상위 15 겹침 13~15) 20:15 에는 같았다. 그래서 20:15(_FINAL_HM) 전의
+   오늘 값에는 '확정' 대신 '잠정'을 단다.
    [2026-12-11] 그 시간에는 '오늘' 후보를 '직전 거래일' 확정치로 매기게 되어 직전 거래일의 큰 종목을 놓쳤다
    (실측: 12-10 개인 순매수 1위·외국인 순매수 3·4위 누락, 상위 15 겹침 11~14). 그래서 직전 거래일 KRX 거래대금
    상위 100×2(_PREV_TOP_N)를 후보에 더한다. 처음엔 50×2 였는데, 12-11 한 번·12-17 장중 두 번의 실측
@@ -50,7 +52,8 @@ logger = logging.getLogger(__name__)
 _FI_URL = "/uapi/domestic-stock/v1/quotations/foreign-institution-total"
 _VR_URL = "/uapi/domestic-stock/v1/quotations/volume-rank"
 _MARKETS = ("0001", "1001")            # 코스피 · 코스닥
-_SETTLED_HOUR = 18                     # 이 시각부터 오늘 종목별 투자자 행을 확정으로 본다
+_SETTLED_HOUR = 18                     # 이 시각부터 오늘 종목별 투자자 행으로 순위를 매긴다
+_FINAL_HM = (20, 15)                   # 이 시각 전의 오늘 행은 아직 바뀐다 — '확정' 대신 '잠정'으로 적는다
 _PREV_TOP_N = 100                      # 직전 거래일 행을 쓸 때 더하는 그날 거래대금 상위(시장마다, KRX)
 #  가집계: (FID_ETC_CLS_CODE, 금액 필드, 첫 입력 + 10분 — 그 전에는 오늘 입력이 없을 수 있다, 입력 시각)
 _ESTIMATE = {"frgn": ("1", "frgn_ntby_tr_pbmn", (9, 40), "09:30·11:20·13:20·14:30"),
@@ -206,6 +209,7 @@ def show_investor_rankings(count=15, now=None):
         watch, held = _my_codes()
         progress.advance(task)
 
+    provisional = trading_today and base == today and (now.hour, now.minute) < _FINAL_HM
     for fld, label in _INVESTORS:
         if live.get(fld):
             _, _, _, times = _ESTIMATE[fld]
@@ -224,13 +228,16 @@ def show_investor_rankings(count=15, now=None):
             config.console.print(f"[red]{label}: 확정치를 받지 못했습니다 — '순위 없음'이 아닙니다.[/red]\n")
             continue
         buys, sells = _settled_rank(rows, fld, count)
-        print_investor_table(f"{label} · {_mmdd(base)} 확정 (후보 {len(rows)}종목 안의 순위)",
+        print_investor_table(f"{label} · {_mmdd(base)} {'잠정' if provisional else '확정'} (후보 {len(rows)}종목 안의 순위)",
                              buys, sells, names, watch, held)
 
     #  가집계가 아직 없는 09:40 전에도 세 표 모두 직전 거래일 값이다 — 가집계 여부와 상관없이 알린다.
     if skip_today and base:
         config.console.print(f"[yellow]지금은 {_SETTLED_HOUR}시 전이라 확정 표(개인 포함)는 오늘 값이 아니라 "
                              f"직전 거래일({_mmdd(base)}) 값입니다.[/yellow]")
+    if provisional:
+        config.console.print(f"[yellow]지금은 {_FINAL_HM[0]}:{_FINAL_HM[1]:02d} 전이라 오늘({_mmdd(base)}) 값은 "
+                             "잠정치입니다. 20시 이후 금액과 순위가 바뀔 수 있습니다.[/yellow]")
     if failed:
         config.console.print(f"[yellow]{failed}종목은 투자자 확정치를 받지 못해 순위에서 빠졌습니다.[/yellow]")
     if vr_failed:

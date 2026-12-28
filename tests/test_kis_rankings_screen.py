@@ -2,6 +2,7 @@
 
 [여기서 고정하는 것]
   ① 장중 외국인·기관은 가집계(추정치)이고 제목에 그렇게 적는다. 첫 입력 전이나 18시 이후·휴장일은 확정치다.
+     거래일 18:00~20:15 의 오늘 값은 아직 바뀌므로 제목에 '확정' 대신 '잠정'이라고 적는다.
   ② 가집계는 코스피·코스닥을 따로 받아 금액순으로 합치고, 0·반대 부호 행은 버린다. 순매도는 양수로 찍는다.
   ③ 확정 순위는 후보 종목 안의 순위라고 밝히고, 18시 전에는 오늘 행을 건너뛰어 직전 거래일로 맞춘다.
   ④ 못 받은 것은 '없음'이 아니라 '받지 못했다'고 말한다([[unknown-vs-empty]]).
@@ -31,6 +32,7 @@ from modules.manage import kis_rankings as KR  # noqa: E402
 MON_1030 = datetime(2026, 12, 7, 10, 30)
 MON_0920 = datetime(2026, 12, 7, 9, 20)
 MON_1900 = datetime(2026, 12, 7, 19, 0)
+MON_2015 = datetime(2026, 12, 7, 20, 15)
 
 
 def _fi_row(code, name, frgn=0, orgn=0):
@@ -152,16 +154,34 @@ def test_직전_거래일_규칙은_시각과_상관없이_머리말에_적는�
         assert "거래일 18시 전에는 직전 거래일 값입니다" in text, now
 
 
-def test_18시_이후는_세_투자자_모두_오늘_확정치다():
+def test_저녁_8시_15분부터는_세_투자자_모두_오늘_확정치다():
     fake, _ = _call_api()
-    ok, text = _investors(MON_1900, fake)
+    ok, text = _investors(MON_2015, fake)
     assert ok is True
     for label in ("외국인", "기관", "개인"):
         assert f"{label} · 12-07 확정 (후보 6종목 안의 순위)" in text
-    assert "12-07 가집계" not in text
-    assert "오늘 값이 아니라" not in text, "18시 이후는 오늘 확정치다"
+    assert "12-07 가집계" not in text and "잠정 (" not in text and "바뀔 수 있습니다" not in text
+    assert "오늘 값이 아니라" not in text, "18시 이후는 오늘 값이다"
     assert "7,875.0억" in _line(text, "SK하이닉스(000660)"), "확정치는 가집계(2,992.5억)와 다르다"
     assert "1,641.0억" in _line(text, "삼성전기(009150)")
+
+
+@pytest.mark.parametrize("now", [datetime(2026, 12, 7, 18, 0), datetime(2026, 12, 7, 20, 14)])
+def test_18시부터_20시_15분_전까지_오늘_값은_잠정이다(now):
+    """[2026-12-28 실측] 18:01 값이 20:02 까지 그대로다가 20:12 에 189종목 중 185종목이 바뀌었다."""
+    fake, _ = _call_api()
+    _, text = _investors(now, fake)
+    for label in ("외국인", "기관", "개인"):
+        assert f"{label} · 12-07 잠정 (후보 6종목 안의 순위)" in text
+    assert "12-07 확정" not in text
+    assert "20:15 전이라 오늘(12-07) 값은 잠정치입니다" in text
+
+
+def test_18시가_지나도_오늘_행이_비어_직전_거래일로_매기면_확정이다():
+    fake, _ = _call_api()
+    inv = {c: rows[1:] for c, rows in INV.items()}
+    _, text = _investors(MON_1900, fake, inv=inv)
+    assert "외국인 · 12-04 확정" in text and "잠정 (" not in text and "잠정치입니다" not in text
 
 
 def test_휴장일은_가장_최근_거래일_확정치다():
