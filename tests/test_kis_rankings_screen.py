@@ -160,7 +160,7 @@ def test_저녁_8시_15분부터는_세_투자자_모두_오늘_확정치다():
     assert ok is True
     for label in ("외국인", "기관", "개인"):
         assert f"{label} · 12-07 확정 (후보 6종목 안의 순위)" in text
-    assert "12-07 가집계" not in text and "잠정 (" not in text and "바뀔 수 있습니다" not in text
+    assert "12-07 가집계" not in text and "잠정 (" not in text
     assert "오늘 값이 아니라" not in text, "18시 이후는 오늘 값이다"
     assert "7,875.0억" in _line(text, "SK하이닉스(000660)"), "확정치는 가집계(2,992.5억)와 다르다"
     assert "1,641.0억" in _line(text, "삼성전기(009150)")
@@ -174,14 +174,13 @@ def test_18시부터_20시_15분_전까지_오늘_값은_잠정이다(now):
     for label in ("외국인", "기관", "개인"):
         assert f"{label} · 12-07 잠정 (후보 6종목 안의 순위)" in text
     assert "12-07 확정" not in text
-    assert "20:15 전이라 오늘(12-07) 값은 잠정치입니다" in text
 
 
 def test_18시가_지나도_오늘_행이_비어_직전_거래일로_매기면_확정이다():
     fake, _ = _call_api()
     inv = {c: rows[1:] for c, rows in INV.items()}
     _, text = _investors(MON_1900, fake, inv=inv)
-    assert "외국인 · 12-04 확정" in text and "잠정 (" not in text and "잠정치입니다" not in text
+    assert "외국인 · 12-04 확정" in text and "잠정 (" not in text
 
 
 def test_휴장일은_가장_최근_거래일_확정치다():

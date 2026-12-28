@@ -235,9 +235,6 @@ def show_investor_rankings(count=15, now=None):
     if skip_today and base:
         config.console.print(f"[yellow]지금은 {_SETTLED_HOUR}시 전이라 확정 표(개인 포함)는 오늘 값이 아니라 "
                              f"직전 거래일({_mmdd(base)}) 값입니다.[/yellow]")
-    if provisional:
-        config.console.print(f"[yellow]지금은 {_FINAL_HM[0]}:{_FINAL_HM[1]:02d} 전이라 오늘({_mmdd(base)}) 값은 "
-                             "잠정치입니다. 20시 이후 금액과 순위가 바뀔 수 있습니다.[/yellow]")
     if failed:
         config.console.print(f"[yellow]{failed}종목은 투자자 확정치를 받지 못해 순위에서 빠졌습니다.[/yellow]")
     if vr_failed:
