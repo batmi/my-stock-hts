@@ -1,4 +1,7 @@
+import io
 import time
+import zipfile
+from datetime import datetime
 
 import pytest
 from unittest.mock import patch, MagicMock
@@ -16,12 +19,36 @@ def clean_nxt_state():
     바뀌자 test_load_nxt_master_success가 이 이유로 깨졌다.
     """
     api._NXT_MASTER_LOADED = False
+    api._NXT_MASTER_DAY = None
     api._NXT_MASTER_RETRY_AT = 0.0
     api._NXT_TRADEABLE_CACHE.clear()
     api._NXT_REJECTED_CACHE.clear()
     yield
+    api._NXT_MASTER_LOADED = False
+    api._NXT_MASTER_DAY = None
+    api._NXT_TRADEABLE_CACHE.clear()
     api._NXT_MASTER_RETRY_AT = 0.0
     api._NXT_REJECTED_CACHE.clear()
+
+
+def _master(*codes):
+    """한투 공개 마스터(nxt_*_code.mst.zip)와 같은 모양의 응답 — 앞 9바이트가 코드, 이름은 21바이트부터."""
+    body = b"".join(c.ljust(9).encode() + b"KR7000000000" + "종목".encode("cp949").ljust(40) + b"ST" + b"0" * 225 + b"\n"
+                    for c in codes)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("nxt_code.mst", body)
+    return MagicMock(status_code=200, content=buf.getvalue())
+
+
+def _serve(kospi, kosdaq):
+    """주소를 보고 시장별 응답을 준다. 값이 예외면 던진다."""
+    def get(url, **_):
+        r = kospi if "kospi" in url else kosdaq
+        if isinstance(r, Exception):
+            raise r
+        return r
+    return get
 
 
 # --- NXT Master Tests ---
@@ -29,17 +56,54 @@ def clean_nxt_state():
 def test_load_nxt_master_success(mock_get):
     """NXT 마스터 파일 정상 로드 및 파싱 테스트"""
 
-    mock_res = MagicMock()
-    mock_res.status_code = 200
-    # 정상적인 NXT 마스터 파일 응답 (파이프 구분자)
-    mock_res.text = "005930|삼성전자|... \n000660|SK하이닉스|...\n"
-    mock_get.return_value = mock_res
-    
+    mock_get.side_effect = _serve(_master("005930", "000660"), _master("247540", "0008Z0"))
+
     api.load_nxt_master()
-    
+
     assert api._NXT_MASTER_LOADED is True
-    assert "005930" in api._NXT_TRADEABLE_CACHE
-    assert "000660" in api._NXT_TRADEABLE_CACHE
+    #  0008Z0 처럼 영문이 섞인 신규 코드도 종목이다
+    assert api._NXT_TRADEABLE_CACHE == {"005930", "000660", "247540", "0008Z0"}
+    assert api.is_nxt_tradeable("053800") is False
+
+
+@pytest.mark.parametrize("broken", [Exception("timeout"), MagicMock(status_code=404, content=b""),
+                                    MagicMock(status_code=200, content=b"<html>"), _master()])
+@patch('api.requests.get')
+def test_한_시장만_받으면_성공이_아니다(mock_get, broken):
+    """코스피만 받고 성공으로 치면 코스닥 전체가 'NXT 불가'로 굳는다."""
+    mock_get.side_effect = _serve(_master("005930"), broken)
+
+    api.load_nxt_master()
+
+    assert api._NXT_MASTER_LOADED is False
+    assert api.is_nxt_tradeable("247540") is True, "못 받은 시장의 종목을 불가로 판정했다"
+
+
+@patch('api.requests.get')
+def test_목록은_아침마다_새로_받고_실패하면_직전_목록을_쓴다(mock_get):
+    """파이는 며칠씩 켜져 있다. 파일은 거래일 07:35 에 새로 만들어진다."""
+    def at(*hm):
+        clock.now.return_value = datetime(*hm)
+
+    with patch('api.instruments.datetime') as clock:
+        at(2026, 12, 28, 9, 0)
+        mock_get.side_effect = _serve(_master("005930"), _master("247540"))
+        assert api.is_nxt_tradeable("005930") is True
+        assert mock_get.call_count == 2
+
+        at(2026, 12, 29, 7, 30)                     # 아직 새 파일이 없다
+        assert api.is_nxt_tradeable("005930") is True
+        assert mock_get.call_count == 2
+
+        at(2026, 12, 29, 7, 59)
+        mock_get.side_effect = Exception("boom")
+        assert api.is_nxt_tradeable("053800") is False, "갱신에 실패했다고 직전 목록까지 버렸다"
+
+        api._NXT_MASTER_RETRY_AT = 0.0
+        mock_get.side_effect = _serve(_master("053800"), _master("247540"))
+        assert api.is_nxt_tradeable("053800") is True
+        assert api.is_nxt_tradeable("005930") is False, "빠진 종목이 목록에 남았다"
+
 
 @patch('api.requests.get')
 def test_load_nxt_master_fail(mock_get):
@@ -100,9 +164,7 @@ def test_load_nxt_master_retries_after_the_cooldown(mock_get):
 
     # 쿨다운이 지나면 재시도하고, 이번엔 성공한다
     api._NXT_MASTER_RETRY_AT = time.time() - 1
-    ok = MagicMock(status_code=200, text="005930|삼성전자|...\n")
-    mock_get.side_effect = None
-    mock_get.return_value = ok
+    mock_get.side_effect = _serve(_master("005930"), _master("247540"))
     api.load_nxt_master()
     assert api._NXT_MASTER_LOADED is True, "쿨다운 후 재시도가 일어나지 않았다"
     assert "005930" in api._NXT_TRADEABLE_CACHE
@@ -114,7 +176,7 @@ def test_empty_master_response_is_not_success(mock_get):
     api._NXT_MASTER_LOADED = False
     api._NXT_MASTER_RETRY_AT = 0.0
     api._NXT_TRADEABLE_CACHE.clear()
-    mock_get.return_value = MagicMock(status_code=200, text="")
+    mock_get.return_value = _master()
 
     api.load_nxt_master()
 

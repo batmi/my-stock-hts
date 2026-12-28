@@ -251,7 +251,9 @@ def block_side_effects_for_whole_session():
                   "boj.or.jp", "bok.or.kr", "suneung.re.kr", "federalreserve.gov", "stlouisfed.org",
                   #  [차단 2026-10-04] FDR 상장목록 캐시(GitHub). 종전엔 pd.read_csv(url)=urllib 이라 아래
                   #   urllib 차단에 걸렸는데, 타임아웃을 걸려고 requests 로 바꾸면서 비켜 가게 됐다.
-                  "raw.githubusercontent.com")
+                  "raw.githubusercontent.com",
+                  #  [차단 2026-12-28] 한투 공개 종목 마스터(NXT 목록). instruments 가 requests 로 받는다.
+                  "dws.co.kr")
     # [차단 2026-09-03] 매매일지 웹서버. 여기로 나간 요청은 되돌릴 수 없다 — 테스트가 만든
     #  가짜 체결이 사람이 보는 매매일지에 실거래로 남는다(실제 사고). 호스트는 환경변수에서
     #  뽑아 설치마다 달라도 따라가고, 미설정이면 막을 대상 자체가 없다.
