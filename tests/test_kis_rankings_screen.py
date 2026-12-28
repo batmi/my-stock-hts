@@ -12,10 +12,12 @@
 import io
 import os
 import sys
+import threading
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from rich.cells import cell_len
 from rich.console import Console
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -249,6 +251,30 @@ def test_재시도는_http_계층에도_맡긴다():
          patch.object(api, "is_holiday_on", lambda d: False):
         _render(KR.show_investor_rankings, now=MON_1030)
     assert seen and all(r and r > 0 for r in seen)
+
+
+def test_확정치는_여러_종목을_동시에_묻고_후보_순서를_지킨다():
+    """하나씩 물으면 263종목에 40초가 걸렸다(12-28 장중 실측)."""
+    both = threading.Barrier(2, timeout=5)       # 두 종목이 함께 들어와야 풀린다
+    done = []
+
+    def trend(code):
+        both.wait()
+        return INV.get(code)
+    with patch.object(api, "get_investor_trend", trend), \
+         patch.object(config, "analysis_max_workers", lambda: 2):
+        rows, base, failed = KR._settled_rows(["009150", "없는종목", "000660", "005930"], False, "20261207",
+                                              lambda: done.append(threading.current_thread()))
+    assert list(rows) == ["009150", "000660", "005930"] and base == "20261207" and failed == 1
+    assert done == [threading.main_thread()] * 4, "진행바는 화면 스레드에서만 움직인다"
+
+
+def test_긴_종목명도_종목_코드까지_보인다():
+    names = {"445680": "큐리옥스바이오시스템즈", "079550": "LIG디펜스앤에어로스페이스"}
+    _, text = _render(KR.print_investor_table, "기관 · 12-28 가집계", [("445680", 6.1e8)], [("079550", 5e8)],
+                      names, set(), set())
+    assert "큐리옥스바이오시스템즈(445680)" in text and "LIG디펜스앤에어로스페이스(079550)" in text
+    assert max(cell_len(ln) for ln in text.splitlines()) <= 135
 
 
 def test_투자자_표는_135열을_넘지_않는다():

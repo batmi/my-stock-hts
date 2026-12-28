@@ -28,6 +28,7 @@
 [화면 전용이다 — 판단에 넣지 않는다] toss_rankings 와 같다. 투자자 순위는 과거를 못 받아 검증할 수 없고,
  업종은 매매 판단의 DART 업종(KSIC 11차)과 다른 분류다.
 """
+import concurrent.futures
 import logging
 import time
 from collections import Counter, defaultdict
@@ -41,8 +42,8 @@ import api
 import config
 from core import constants
 from modules import krx_openapi
-from modules.manage.toss_rankings import (_dict_rows, _label, _mark, _my_codes, _num, _progress, _rate, _won,
-                                          print_investor_table)
+from modules.manage.toss_rankings import (_LABEL_WIDTH, _dict_rows, _label, _mark, _my_codes, _num, _progress,
+                                          _rate, _won, print_investor_table)
 
 logger = logging.getLogger(__name__)
 
@@ -131,16 +132,17 @@ def _trading_value_top():
 def _settled_rows(codes, skip_today, today, advance):
     """({코드: 확정 행}, 기준일, 조회 실패 수). 기준일은 받은 행 중 가장 최근 날짜 하나 — 날짜가 섞인 순위는 만들지 않는다."""
     picked, failed = {}, 0
-    for c in codes:
-        rows = api.get_investor_trend(c)
-        advance()
-        if rows is None:
-            failed += 1
-            continue
-        row = next((r for r in rows if isinstance(r, dict) and r.get('stck_bsop_date')
-                    and not (skip_today and str(r['stck_bsop_date']) >= today)), None)
-        if row is not None:
-            picked[c] = row
+    #  하나씩 물으면 263종목에 40초가 걸렸다(12-28 장중). 초당 한도와 자동매매 우선은 http 계층이 지킨다.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=config.analysis_max_workers()) as ex:
+        for c, rows in zip(codes, ex.map(api.get_investor_trend, codes)):
+            advance()
+            if rows is None:
+                failed += 1
+                continue
+            row = next((r for r in rows if isinstance(r, dict) and r.get('stck_bsop_date')
+                        and not (skip_today and str(r['stck_bsop_date']) >= today)), None)
+            if row is not None:
+                picked[c] = row
     if not picked:
         return {}, None, failed
     base = max(str(r['stck_bsop_date']) for r in picked.values())
@@ -315,7 +317,7 @@ def _show_members(code, sector_name, members, watch, held, limit=20):
     table = Table(title=f"{sector_name} 구성 종목 (시가총액순 상위 {len(top)}/{len(stocks)})",
                   title_justify="left", box=box.SIMPLE_HEAVY, header_style="bold")
     table.add_column("#", justify="right", width=3)
-    table.add_column("종목", width=24, no_wrap=True)
+    table.add_column("종목", width=_LABEL_WIDTH, no_wrap=True)
     table.add_column("시가총액(전일)", justify="right", width=14)
     table.add_column("등락률", justify="right", width=9)
     table.add_column("", width=4)

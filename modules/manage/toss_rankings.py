@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 _INVESTORS = (("foreigner", "외국인"), ("institution", "기관"), ("individual", "개인"))
 _DURATIONS = (("1", "1d", "1일"), ("2", "1w", "1주"), ("3", "1mo", "1개월"), ("4", "3mo", "3개월"))
+_LABEL_WIDTH = 34                      # '종목명(코드)' 칸 — 주권 2,729개 중 2개만 넘친다(2026-12-28)
 _DEPTH_LABEL = {0: "대", 1: "중", 2: "소"}
 
 
@@ -135,7 +136,7 @@ def _names(symbols):
 
 
 def show_investor_rankings(count=15):
-    """외국인·기관·개인 순매수/순매도 상위 표(투자자마다 하나). 폭 ≈ 90열."""
+    """외국인·기관·개인 순매수/순매도 상위 표(투자자마다 하나). 폭 ≈ 120열."""
     from brokers import toss_api
     config.console.print("\n[bold cyan][투자자별 순매수·순매도 상위] (토스 · KRX+NXT 통합 거래액)[/bold cyan]")
     config.console.print("[dim]최신 영업일만 제공됩니다. 외국인·기관은 장중 잠정치, 개인은 정규장 종료 후 "
@@ -183,10 +184,10 @@ def print_investor_table(title, buys, sells, names, watch, held):
     title = f"[bold yellow]{name}[/] · {basis}"
     table = Table(title=title, title_justify="left", box=box.SIMPLE_HEAVY, header_style="bold")
     table.add_column("#", justify="right", width=3)
-    table.add_column("순매수 종목", width=28, no_wrap=True)
+    table.add_column("순매수 종목", width=_LABEL_WIDTH, no_wrap=True)
     table.add_column("금액", justify="right", width=10)
     table.add_column("", width=4)
-    table.add_column("순매도 종목", width=28, no_wrap=True)
+    table.add_column("순매도 종목", width=_LABEL_WIDTH, no_wrap=True)
     table.add_column("금액", justify="right", width=10)
     table.add_column("", width=4)
     for i in range(max(len(buys), len(sells))):
@@ -243,7 +244,7 @@ def _show_sector_stocks(sector_id, sector_name, watch, held, limit=20):
     table = Table(title=f"{sector_name} 구성 종목 (시가총액순 상위 {min(limit, len(stocks))}/{len(stocks)})",
                   title_justify="left", box=box.SIMPLE_HEAVY, header_style="bold")
     table.add_column("#", justify="right", width=3)
-    table.add_column("종목", width=24, no_wrap=True)
+    table.add_column("종목", width=_LABEL_WIDTH, no_wrap=True)
     table.add_column("시가총액", justify="right", width=10)
     table.add_column("거래대금(당일)", justify="right", width=14)
     table.add_column("", width=4)
