@@ -1,7 +1,8 @@
 # modules/manage/toss_rankings.py
 """[6-9] 투자자 순매수 · 섹터 순위 (토스 Open API 1.2.28). 한투 모드는 kis_rankings 가 같은 자리를 채운다.
 
-- 투자자별 순매수·순매도 상위: 외국인·기관·개인 각각, KRX·NXT 통합 거래액
+- 투자자별 순매수·순매도 상위: 외국인·기관·개인 각각, KRX·NXT 통합 거래액. 맨 위에 코스피·코스닥 시장 전체의
+  순매수를 막대로 둔다(시장 지표 투자자별 매매대금 — 이쪽은 KRX 만이다)
 - 섹터 등락 순위: 토스 자체 섹터 분류의 기간 등락률 상위 30 → 구성 종목(시가총액순). 한투판처럼 네 기간
   등락률과 코스피·코스닥 지수를 한 표에 둔다. 순위 API 는 고른 기간 하나만 주므로 나머지는 섹터 상세로 채운다.
 
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 _INVESTORS = (("foreigner", "외국인"), ("institution", "기관"), ("individual", "개인"))
 _DURATIONS = (("1", "1d", "1일"), ("2", "1w", "1주"), ("3", "1mo", "1개월"), ("4", "3mo", "3개월"))
+_FLOW_BAR = 12                         # 시장 전체 순매수 막대의 최대 길이(칸)
 _LABEL_WIDTH = 34                      # '종목명(코드)' 칸 — 주권 2,729개 중 2개만 넘친다(2026-12-28)
 _DEPTH_LABEL = {0: "대", 1: "중", 2: "소"}
 
@@ -135,15 +137,63 @@ def _names(symbols):
         return {}
 
 
+def _market_flows():
+    """코스피·코스닥 시장 전체 순매수 [(시장, 기준, {투자자: 원})]. 못 받은 시장은 기준이 None."""
+    from brokers import toss_api
+    out = []
+    for symbol, label in (("KOSPI", "코스피"), ("KOSDAQ", "코스닥")):
+        basis, flow = None, {}
+        try:
+            res = toss_api.get_market_indicator_investor_trading(symbol, count=2)
+        except toss_api.TossApiError as e:
+            logger.debug(f"[토스 순위] {symbol} 시장 투자자 조회 실패: {e}")
+            res = None
+        for r in _dict_rows(res.get('records') if isinstance(res, dict) else None) or []:
+            sides = {name: r.get(key) if isinstance(r.get(key), dict) else {} for key, name in _INVESTORS}
+            nums = {name: (_num(v.get('buyAmount')), _num(v.get('sellAmount'))) for name, v in sides.items()}
+            #  아직 집계가 없는 날(모두 0)은 건너뛴다 — 0원으로 찍으면 '거래가 없었다'가 된다.
+            if all(None not in v for v in nums.values()) and any(b or s for b, s in nums.values()):
+                basis, flow = f"기준 {_when(r.get('updatedAt'))}", {n: b - s for n, (b, s) in nums.items()}
+                break
+        out.append((label, basis, flow))
+    return out
+
+
+def print_market_flows(flows):
+    """시장 전체 순매수 — 가운데 투자자 이름, 왼쪽 매도(파랑)·오른쪽 매수(빨강) 막대. 한투판도 쓴다.
+
+    막대 길이는 두 시장이 같은 자를 쓴다(가장 큰 금액이 _FLOW_BAR 칸)."""
+    top = max((abs(v) for _, _, flow in flows for v in flow.values()), default=0)
+    panels = Table.grid(padding=(0, 6, 0, 0))
+    cells = []
+    for label, basis, flow in flows:
+        if basis is None:
+            cells.append(f"[red]{label} 전체: 투자자 합계를 받지 못했습니다.[/red]")
+            continue
+        t = Table(title=f"[bold yellow]{label} 전체[/] · {basis}", box=box.SIMPLE_HEAVY, show_edge=False)
+        t.add_column("매도", justify="right", width=10 + _FLOW_BAR, no_wrap=True, header_style="bold blue")
+        t.add_column("", justify="center", width=6, no_wrap=True)
+        t.add_column("매수", justify="left", width=10 + _FLOW_BAR, no_wrap=True, header_style="bold red")
+        for _, name in _INVESTORS:
+            v = flow[name]
+            half = max(1, round(abs(v) / top * _FLOW_BAR * 2)) if v else 0
+            full, odd = "█" * (half // 2), half % 2
+            t.add_row(f"[blue]{_won(-v)} {'▐' * odd}{full}[/blue]" if v < 0 else "", name,
+                      f"[red]{full}{'▌' * odd} {_won(v)}[/red]" if v > 0 else "")
+        cells.append(t)
+    panels.add_row(*cells)
+    config.console.print(panels, "")
+
+
 def show_investor_rankings(count=15):
     """외국인·기관·개인 순매수/순매도 상위 표(투자자마다 하나). 폭 ≈ 120열."""
     from brokers import toss_api
     config.console.print("\n[bold cyan][투자자별 순매수·순매도 상위] (토스 · KRX+NXT 통합 거래액)[/bold cyan]")
     config.console.print("[dim]최신 영업일만 제공됩니다. 외국인·기관은 장중 잠정치, 개인은 정규장 종료 후 "
                          "집계이며 20시경까지 바뀔 수 있습니다.[/dim]\n")
-    #  순위 → 종목명 → 보유 잔고, 세 번을 차례로 부른다.
+    #  순위 → 종목명 → 보유 잔고 → 시장 전체 합계를 차례로 부른다.
     with _progress() as progress:
-        task = progress.add_task("[cyan]투자자별 순위 조회 중...[/cyan]", total=3)
+        task = progress.add_task("[cyan]투자자별 순위 조회 중...[/cyan]", total=4)
         try:
             res = toss_api.get_investor_trading_rankings(count=count)
         except toss_api.TossApiError as e:
@@ -160,7 +210,10 @@ def show_investor_rankings(count=15):
         progress.advance(task)
         watch, held = _my_codes()
         progress.advance(task)
+        flows = _market_flows()
+        progress.advance(task)
 
+    print_market_flows(flows)
     for key, label in _INVESTORS:
         blk = blocks[key]
         if blk is None:

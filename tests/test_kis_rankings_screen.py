@@ -72,6 +72,13 @@ INV = {
 }
 
 
+#  시장 전체 투자자 합계(최신 먼저, 백만원) — 코스피는 2026-12-29 실측 값.
+FLOW = {"0001": [_inv("20261207", prsn=523749, frgn=-417993, orgn=-87947),
+                 _inv("20261204", prsn=-2284946, frgn=529956, orgn=1803778)],
+        "1001": [_inv("20261207", prsn=-177945, frgn=169734, orgn=52998),
+                 _inv("20261204", prsn=-426739, frgn=186037, orgn=213247)]}
+
+
 def _call_api(fail=(), est=None):
     est = EST if est is None else est
     calls = []
@@ -88,6 +95,8 @@ def _call_api(fail=(), est=None):
             return {"rt_cd": "0", "output": est[key]}
         if tr_id == "FHPST01710000":
             return {"rt_cd": "0", "output": VR[params["FID_INPUT_ISCD"]]}
+        if tr_id == "FHPTJ04040000":
+            return {"rt_cd": "0", "output": FLOW[params["FID_INPUT_ISCD"]]}
         raise AssertionError(f"예상 밖 호출 {tr_id}")
     return fake, calls
 
@@ -287,6 +296,50 @@ def test_확정치는_여러_종목을_동시에_묻고_후보_순서를_지킨�
                                               lambda: done.append(threading.current_thread()))
     assert list(rows) == ["009150", "000660", "005930"] and base == "20261207" and failed == 1
     assert done == [threading.main_thread()] * 4, "진행바는 화면 스레드에서만 움직인다"
+
+
+@pytest.mark.parametrize("now, holiday, basis, retail", [
+    (datetime(2026, 12, 7, 8, 50), False, "12-04 확정", "2.28조"),       # 개장 전의 오늘 행은 쓰지 않는다
+    (datetime(2026, 12, 7, 10, 30), False, "12-07 장중", "5,237.5억"),
+    (datetime(2026, 12, 7, 15, 30), False, "12-07 잠정", "5,237.5억"),
+    (datetime(2026, 12, 7, 20, 20), False, "12-07 확정", "5,237.5억"),
+])
+def test_시장_전체_순매수를_순위_표_위에_기준과_함께_보인다(now, holiday, basis, retail):
+    fake, calls = _call_api()
+    _, text = _investors(now, fake, holiday=holiday)
+    head = _line(text, "코스피 전체")
+    assert f"코스피 전체 · {basis}" in head and f"코스닥 전체 · {basis}" in head
+    assert text.index("코스피 전체") < text.index("외국인 · ")
+    assert retail in _line(text, "개인", "█")
+    assert [p["FID_INPUT_ISCD_1"] for t, p in calls if t == "FHPTJ04040000"] == ["KSP", "KSQ"], "빠지면 한투가 거부한다"
+
+
+def test_매도_막대는_이름_왼쪽_매수_막대는_오른쪽이고_길이는_두_시장이_같은_자다():
+    fake, _ = _call_api()
+    _, text = _investors(MON_2020, fake)
+    frgn, prsn = (_line(text, n, "█") for n in ("외국인", "개인"))
+    kospi, kosdaq = frgn.split("외국인")[0], frgn.split("외국인")[2]
+    assert "4,179.9억" in kospi and "1,697.3억" in kosdaq
+    assert prsn.index("개인") < prsn.index("5,237.5억") and prsn.index("1,779.5억") < prsn.rindex("개인")
+    assert prsn.split("5,237.5억")[0].count("█") == 12, "가장 큰 금액이 막대 끝까지 찬다"
+    assert kosdaq.count("█") == 4, "1,697억 / 5,237억 × 12칸 ≈ 4칸"
+    assert "…" not in frgn + prsn and max(cell_len(x.rstrip()) for x in (frgn, prsn)) <= 135
+
+
+def test_집계가_아직_없는_오늘_행은_0원으로_찍지_않고_직전_거래일을_보인다(monkeypatch):
+    for blank in ({"stck_bsop_date": "20261207", "prsn_ntby_tr_pbmn": "", "frgn_ntby_tr_pbmn": "",
+                   "orgn_ntby_tr_pbmn": ""}, _inv("20261207")):
+        monkeypatch.setitem(FLOW, "0001", [blank, _inv("20261204", prsn=-2284946, frgn=529956, orgn=1803778)])
+        fake, _ = _call_api()
+        _, text = _investors(MON_1030, fake)
+        assert "코스피 전체 · 12-04 확정" in text and "코스닥 전체 · 12-07 장중" in text
+
+
+def test_시장_합계를_못_받으면_말하고_순위는_그린다():
+    fake, _ = _call_api(fail=("FHPTJ04040000",))
+    ok, text = _investors(MON_2020, fake)
+    assert ok is True and "외국인 · 12-07 확정" in text
+    assert "코스피 전체: 투자자 합계를 받지 못했습니다" in text and "코스닥 전체: 투자자 합계를 받지 못했습니다" in text
 
 
 def test_긴_종목명도_종목_코드까지_보인다():

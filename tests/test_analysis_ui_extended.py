@@ -16,8 +16,8 @@ def cleanup_db():
 @patch('modules.analysis.diagnose_stock')
 def test_show_stock_analysis_individual(mock_diagnose, mock_ask):
     """개별 종목 분석 메뉴 테스트"""
-    # 6(개별분석) -> 종료
-    mock_ask.side_effect = ["6", "q"]
+    # 7(개별분석) -> 종료
+    mock_ask.side_effect = ["7", "q"]
     analysis.show_stock_analysis()
     mock_diagnose.assert_called_once()
 
@@ -25,8 +25,8 @@ def test_show_stock_analysis_individual(mock_diagnose, mock_ask):
 @patch('modules.analysis.analyze_market_stocks')
 def test_show_stock_analysis_market(mock_analyze, mock_ask):
     """전체 종목 분석 메뉴 테스트"""
-    # 7(전체분석) -> 1(KOSPI) -> b(이전) -> q(종료)
-    mock_ask.side_effect = ["7", "1", "b", "q"]
+    # 8(전체분석) -> 1(KOSPI) -> b(이전) -> q(종료)
+    mock_ask.side_effect = ["8", "1", "b", "q"]
     analysis.show_stock_analysis()
     mock_analyze.assert_called_with("KOSPI")
 
@@ -34,8 +34,8 @@ def test_show_stock_analysis_market(mock_analyze, mock_ask):
 @patch('modules.analysis.save_all_market_analysis')
 def test_show_stock_analysis_save(mock_save, mock_ask):
     """전체 분석 저장 메뉴 테스트"""
-    # 7(전체분석) -> 3(저장) -> b(이전) -> q(종료)
-    mock_ask.side_effect = ["7", "3", "b", "q"]
+    # 8(전체분석) -> 3(저장) -> b(이전) -> q(종료)
+    mock_ask.side_effect = ["8", "3", "b", "q"]
     analysis.show_stock_analysis()
     mock_save.assert_called_once()
 

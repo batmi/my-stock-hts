@@ -609,7 +609,7 @@ def _ask_period():
     months = 6
     if p_type == "daily":
         menu_items_period = [("1", "6개월", "6 Months"), ("2", "1년", "1 Year")]
-        c_period = utils.show_menu("표시 기간을 선택하세요", menu_items_period, default_choice="1")
+        c_period = utils.show_menu("표시 기간을 선택하세요", menu_items_period, default_choice="2")
         if c_period.lower() in ("b", "q"):
             return None
         months = 12 if c_period == "2" else 6

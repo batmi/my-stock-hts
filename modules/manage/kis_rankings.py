@@ -21,6 +21,8 @@
    상위 100×2(_PREV_TOP_N)를 후보에 더한다. 처음엔 50×2 였는데, 12-11 한 번·12-17 장중 두 번의 실측
    (tools/kis_rank_probe.py recall)에서 50×2 는 매번 상위 15 중 두 종목 이상을 놓쳤고(순위별 13~15개),
    100×2 는 세 번 모두 여섯 순위 15/15 였다. 1~5위 순서는 둘 다 정답과 같았다. 후보는 약 50종목 는다.
+ · 시장 전체 합계 = 시장별 투자자매매동향(일별)(FHPTJ04040000). 순위와 달리 후보와 상관없는 시장 전체 값이다.
+   12-29 코스피는 개인 +5,237억 · 외국인 −4,180억 · 기관 −879억으로 토스 앱(5,238 · −4,162 · −898)과 거의 같았다.
  · 업종 = 한투 업종 일봉(FHKUP03500100)을 업종마다 두 번(한 번에 50행인데 3개월에 64행이 든다). 네 기간을
    한 표에 두는 것은 기간 하나로는 꾸준히 오른 업종과 급락 뒤 반등한 업종이 구분되지 않아서다(12-24 1개월 순위로
    나란한 코스피 기계·장비 +23.5%, 의료·정밀기기 +22.8% 가 3개월은 −30.4%, +13.8%). 업종 목록과
@@ -45,11 +47,12 @@ import config
 from core import constants
 from modules import krx_openapi
 from modules.manage.toss_rankings import (_LABEL_WIDTH, _dict_rows, _label, _mark, _my_codes, _num, _progress,
-                                          _rate, _won, print_investor_table)
+                                          _rate, _won, print_investor_table, print_market_flows)
 
 logger = logging.getLogger(__name__)
 
 _FI_URL = "/uapi/domestic-stock/v1/quotations/foreign-institution-total"
+_MF_URL = "/uapi/domestic-stock/v1/quotations/inquire-investor-daily-by-market"
 _VR_URL = "/uapi/domestic-stock/v1/quotations/volume-rank"
 _MARKETS = ("0001", "1001")            # 코스피 · 코스닥
 _SETTLED_HOUR = 18                     # 이 시각부터 오늘 종목별 투자자 행으로 순위를 매긴다
@@ -152,6 +155,29 @@ def _settled_rows(codes, skip_today, today, advance):
     return {c: r for c, r in picked.items() if str(r['stck_bsop_date']) == base}, base, failed
 
 
+def _market_flows(now, trading_today):
+    """코스피·코스닥 시장 전체 순매수 [(시장, 기준, {투자자: 원})]. 못 받은 시장은 기준이 None."""
+    today, hm, out = now.strftime("%Y%m%d"), (now.hour, now.minute), []
+    for iscd, market, label in (("0001", "KSP", "코스피"), ("1001", "KSQ", "코스닥")):
+        res = _get(_MF_URL, "FHPTJ04040000",
+                   {"FID_COND_MRKT_DIV_CODE": "U", "FID_INPUT_ISCD": iscd, "FID_INPUT_DATE_1": today,
+                    "FID_INPUT_ISCD_1": market, "FID_INPUT_DATE_2": today, "FID_INPUT_ISCD_2": iscd},
+                   "index_investor")
+        basis, flow = None, {}
+        for r in (_dict_rows(res.get('output')) if res else None) or []:
+            date = str(r.get('stck_bsop_date') or '')
+            vals = {name: _num(r.get(f"{fld}_ntby_tr_pbmn")) for fld, name in _INVESTORS}
+            #  개장 전의 오늘 행과 아직 집계가 없는 행(빈칸·모두 0)은 건너뛴다.
+            if (date == today and hm < (9, 0)) or None in vals.values() or not any(vals.values()):
+                continue
+            live = trading_today and date == today
+            state = "장중" if live and hm < (15, 30) else ("잠정" if live and hm < _FINAL_HM else "확정")
+            basis, flow = f"{_mmdd(date)} {state}", {n: v * 1e6 for n, v in vals.items()}     # 백만원 → 원
+            break
+        out.append((label, basis, flow))
+    return out
+
+
 def _settled_rank(rows, fld, count):
     """확정 행에서 한 투자자의 (순매수 [(코드, 원)], 순매도 [(코드, 원 절댓값)])."""
     vals = [(c, _num(r.get(f"{fld}_ntby_tr_pbmn"))) for c, r in rows.items()]
@@ -177,7 +203,9 @@ def show_investor_rankings(count=15, now=None):
                          f"직전 거래일 값입니다. 표 제목의 날짜가 기준일입니다.[/dim]\n")
 
     with _progress() as progress:
-        task = progress.add_task("[cyan]가집계·거래대금 순위 조회 중...[/cyan]", total=6)
+        task = progress.add_task("[cyan]가집계·거래대금 순위 조회 중...[/cyan]", total=7)
+        flows = _market_flows(now, trading_today)
+        progress.advance(task)
         est = {}
         for fld, (etc, field, _, _) in _ESTIMATE.items():
             for sort in ("0", "1"):
@@ -203,12 +231,13 @@ def show_investor_rankings(count=15, now=None):
             config.console.print("[red]가집계도 거래대금 순위도 받지 못했습니다 — '순위 없음'이 아닙니다.[/red]")
             return False
 
-        progress.update(task, total=5 + len(candidates) + 1,
+        progress.update(task, total=6 + len(candidates) + 1,
                         description=f"[cyan]종목별 투자자 확정치 조회 중 ({len(candidates)}종목)...[/cyan]")
         rows, base, failed = _settled_rows(candidates, skip_today, today, lambda: progress.advance(task))
         watch, held = _my_codes()
         progress.advance(task)
 
+    print_market_flows(flows)
     provisional = trading_today and base == today and (now.hour, now.minute) < _FINAL_HM
     for fld, label in _INVESTORS:
         if live.get(fld):

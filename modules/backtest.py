@@ -313,8 +313,11 @@ def smart_money_source_summary():
     return out
 
 
-def _append_smart_money_signal(df, code, is_overseas, lag=None):
-    """과거 수급 데이터를 조회해 DataFrame에 병합하고 스마트머니 시그널을 사전 계산 (Vectorized)"""
+def _append_smart_money_signal(df, code, is_overseas, lag=None, quiet=False):
+    """과거 수급 데이터를 조회해 DataFrame에 병합하고 스마트머니 시그널을 사전 계산 (Vectorized)
+
+    quiet: 안내를 콘솔에 찍지 않는다 — 종목마다 부르는 화면(signal_history)은 실패를 모아 한 줄로 알린다.
+    """
     df['smart_money'] = False
     if is_overseas:
         _SMART_MONEY_SOURCE[str(code)] = None
@@ -324,7 +327,8 @@ def _append_smart_money_signal(df, code, is_overseas, lag=None):
         inv_df, source = _investor_netbuy_frame(df, code)
         _SMART_MONEY_SOURCE[str(code)] = source
         if inv_df is None:
-            config.console.print("[dim yellow]※ 안내: 과거 수급 데이터를 불러올 수 없어 '스마트머니' 시그널이 시뮬레이션에 반영되지 않습니다.[/dim yellow]")
+            if not quiet:
+                config.console.print("[dim yellow]※ 안내: 과거 수급 데이터를 불러올 수 없어 '스마트머니' 시그널이 시뮬레이션에 반영되지 않습니다.[/dim yellow]")
             return df
 
         df['date'] = df['date'].astype(str)
@@ -332,7 +336,7 @@ def _append_smart_money_signal(df, code, is_overseas, lag=None):
             # KIS 창(30거래일)이 일봉 구간을 못 덮으면 그 밖은 '수급 없음'으로 굳는다.
             #  조용히 넘기면 감사 수치가 '스마트머니가 없었다'는 뜻으로 오독된다.
             covered = df['date'].isin(set(inv_df['date'])).mean() * 100
-            if covered < 95.0:
+            if covered < 95.0 and not quiet:
                 config.console.print(
                     f"[dim yellow]※ 안내: 수급 데이터가 최근 구간({covered:.0f}%)만 있습니다 — "
                     f"KIS 는 최근 30거래일만 주고 KRX Open API 에는 투자자별 순매수가 없습니다. "
@@ -369,7 +373,8 @@ def _append_smart_money_signal(df, code, is_overseas, lag=None):
     except Exception as e:
         _SMART_MONEY_SOURCE[str(code)] = None
         logger.error(f"스마트머니 데이터 병합 오류: {e}")
-        config.console.print("[dim yellow]※ 안내: 수급 데이터 병합 중 오류가 발생하여 '스마트머니' 시그널이 시뮬레이션에 반영되지 않습니다.[/dim yellow]")
+        if not quiet:
+            config.console.print("[dim yellow]※ 안내: 수급 데이터 병합 중 오류가 발생하여 '스마트머니' 시그널이 시뮬레이션에 반영되지 않습니다.[/dim yellow]")
         df['smart_money'] = False
         return df
 

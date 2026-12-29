@@ -57,10 +57,24 @@ def _index_chart(code):
     return pd.DataFrame({"date": [f"D{i:03d}" for i in range(80)], "close": [100 * (1 + g) ** i for i in range(80)]})
 
 
+def _market_trading(symbol, interval="1d", count=10, until=None):
+    """시장 전체 매매대금 흉내(규격 1.2.32: 매수·매도 금액만 주고 순매수는 없다)."""
+    def rec(date, *pairs):
+        keys = ("individual", "foreigner", "institution")
+        return {"date": date, "updatedAt": f"{date}T18:10:00+09:00",
+                **{k: {"buyAmount": str(b), "sellAmount": str(s)} for k, (b, s) in zip(keys, pairs)}}
+    scale = {"KOSPI": 10, "KOSDAQ": 1}[symbol]
+    zero = rec("2026-06-12", (0, 0), (0, 0), (0, 0))              # 집계 전의 오늘
+    return {"nextUntil": None, "records": [zero, rec(
+        "2026-06-11", (520 * scale * 10**9, 535 * scale * 10**9), (380 * scale * 10**9, 360 * scale * 10**9),
+        (210 * scale * 10**9, 218 * scale * 10**9))]}
+
+
 @pytest.fixture(autouse=True)
 def _sector_sources(monkeypatch):
     monkeypatch.setattr(toss_api, "get_sector", _detail, raising=False)
     monkeypatch.setattr(api, "get_domestic_index_chart", _index_chart)
+    monkeypatch.setattr(toss_api, "get_market_indicator_investor_trading", _market_trading)
 
 
 def _render(fn, *a, **k):
@@ -80,6 +94,22 @@ def test_투자자마다_기준_시각을_적는다():
     assert "개인 · 기준 10-19 20:17" in text, "개인은 장 마감 전이면 직전 영업일 값이다 — 날짜가 보여야 한다"
     assert "3,864.9억" in text and "삼성전자(005930)" in text
     assert "402340(402340)" not in text and "402340" in text, "이름을 모르면 코드만 찍는다"
+
+
+def test_시장_전체_순매수는_매수에서_매도를_뺀_값이다(monkeypatch):
+    with patch.object(toss_api, "get_investor_trading_rankings", return_value=_ranking_payload()):
+        _, text = _render(TR.show_investor_rankings)
+        rows = {n: next(ln for ln in text.splitlines() if n in ln and "█" in ln) for n in ("외국인", "기관", "개인")}
+        assert text.count("전체 · 기준 06-11 18:10") == 2, "모두 0 인 오늘 기록은 건너뛴다"
+        assert "2,000.0억" in rows["외국인"].split("외국인")[1] and "200.0억" in rows["외국인"].split("외국인")[2]
+        assert "1,500.0억" in rows["개인"].split("개인")[0] and "800.0억" in rows["기관"].split("기관")[0]
+
+        def fail(symbol, **k):
+            raise toss_api.TossApiError("rate-limit-exceeded", "한도", 429)
+        for broken in (fail, lambda symbol, **k: None, lambda symbol, **k: {"records": [{"individual": None}]}):
+            monkeypatch.setattr(toss_api, "get_market_indicator_investor_trading", broken)
+            ok, text = _render(TR.show_investor_rankings)
+            assert ok is True and "코스피 전체: 투자자 합계를 받지 못했습니다" in text and "삼성전자(005930)" in text
 
 
 def test_데이터를_못_주는_투자자는_없다고_말한다():

@@ -5039,6 +5039,17 @@ def _toss_investor_suppressed():
         return False
 
 
+def print_mark_legend(used_marks):
+    """종목명 뒤 표시 기호의 뜻 — 표에 실제로 나온 것만 적는다."""
+    mark_desc = []
+    if '-' in used_marks: mark_desc.append("[dim]([/dim] - [dim]) 시스템 트레이딩 제한 종목[/dim]")
+    if '+' in used_marks: mark_desc.append("[dim]([/dim] + [dim]) 개별 룰 적용 종목[/dim]")
+    if '=' in used_marks: mark_desc.append("[dim]([/dim] = [dim]) 메모 설정 종목[/dim]")
+    if '*' in used_marks: mark_desc.append("[dim]([/dim] * [dim]) 예약 매매 설정 종목[/dim]")
+    if mark_desc:
+        config.console.print(f" [dim]※[/dim] {' [dim]|[/dim] '.join(mark_desc)}")
+
+
 def print_table(title, data_list, is_overseas=False, market_regime_adj=None, is_etf=None):
     use_investor_data = False
     if not is_overseas and data_list and not _toss_investor_suppressed():
@@ -5318,14 +5329,7 @@ def print_table(title, data_list, is_overseas=False, market_regime_adj=None, is_
                 logger.debug(f"KRX 폴백 경고 출력 실패: {e}")
 
         config.console.print(table, crop=False)
-
-        mark_desc = []
-        if '-' in used_marks: mark_desc.append("[dim]([/dim] - [dim]) 시스템 트레이딩 제한 종목[/dim]")
-        if '+' in used_marks: mark_desc.append("[dim]([/dim] + [dim]) 개별 룰 적용 종목[/dim]")
-        if '=' in used_marks: mark_desc.append("[dim]([/dim] = [dim]) 메모 설정 종목[/dim]")
-        if '*' in used_marks: mark_desc.append("[dim]([/dim] * [dim]) 예약 매매 설정 종목[/dim]")
-        if mark_desc:
-            config.console.print(f" [dim]※[/dim] {' [dim]|[/dim] '.join(mark_desc)}")
+        print_mark_legend(used_marks)
 
         sys.stdout.flush()
     except Exception as e:
@@ -5343,8 +5347,8 @@ def show_stock_analysis():
         menu_items = [
             ("1", "국내 주식", "Domestic Stock"), ("2", "국내 ETF", "Domestic ETF"),
             ("3", "미국 주식", "US Stock"), ("4", "미국 ETF", "US ETF"),
-            ("5", "전체 보기", "View All"), ("6", "개별 종목 분석", "Individual Analysis"),
-            ("7", "전체 종목 분석", "Market Analysis")
+            ("5", "전체 보기", "View All"), ("6", "신호 흐름", "Signal History"),
+            ("7", "개별 종목 분석", "Individual Analysis"), ("8", "전체 종목 분석", "Market Analysis")
         ]
         choice_str = utils.show_menu("종목 시세 분석 (Stock Analysis)", menu_items, default_choice=last_choice, custom_prompt="번호 입력 [dim](예: 1,3 또는 12 / 반복: 1@ 또는 1@120)[/dim]")
         if choice_str.lower() in ['b', 'q']: return False
@@ -5377,14 +5381,21 @@ def show_stock_analysis():
         if not choices: continue
 
         if '6' in choices:
-            last_choice = choice_str # [수정] 정상 처리된 유효한 입력만 기억
-            context.USER_ACTION_BREADCRUMB.append("[6] 개별분석")
-            if diagnose_stock() is not False: utils.pause()
+            last_choice = choice_str
+            context.USER_ACTION_BREADCRUMB.append("[6] 신호 흐름")
+            from modules import signal_history      # 지연 import — signal_history → backtest 가 이 모듈을 import 한다
+            if signal_history.show_signal_history() is not False: utils.pause()
             continue
 
         if '7' in choices:
             last_choice = choice_str # [수정] 정상 처리된 유효한 입력만 기억
-            context.USER_ACTION_BREADCRUMB.append("[7] 전체분석")
+            context.USER_ACTION_BREADCRUMB.append("[7] 개별분석")
+            if diagnose_stock() is not False: utils.pause()
+            continue
+
+        if '8' in choices:
+            last_choice = choice_str # [수정] 정상 처리된 유효한 입력만 기억
+            context.USER_ACTION_BREADCRUMB.append("[8] 전체분석")
             sub_menu = [("1", "코스피", "KOSPI"), ("2", "코스닥", "KOSDAQ"), ("3", "전체 종목 분석 결과 저장", "Save to Excel")]
             sub_choice = utils.show_menu("분석할 시장을 선택하세요", sub_menu, default_choice="1")
             

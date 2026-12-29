@@ -1682,11 +1682,11 @@ def main():
                                 elif c_type == '3': p_type = 'hourly'
                                 elif c_type == '4': p_type = 'intraday'
 
-                                # 일봉은 표시 기간 선택 (기본 6개월)
+                                # 일봉은 표시 기간 선택 (기본 1년)
                                 c_months = 6
                                 if p_type == 'daily':
                                     menu_items_period = [("1", "6개월", "6 Months"), ("2", "1년", "1 Year")]
-                                    c_period = utils.show_menu("표시 기간을 선택하세요", menu_items_period, default_choice="1")
+                                    c_period = utils.show_menu("표시 기간을 선택하세요", menu_items_period, default_choice="2")
                                     if c_period.lower() in ['b', 'q']:
                                         continue
                                     c_months = 12 if c_period == '2' else 6

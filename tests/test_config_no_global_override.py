@@ -2,7 +2,7 @@
 
 [무엇이 있었나 · 2026-10-16] 자동매매(AutoTrader)는 같은 프로세스의 백그라운드 스레드이고,
  매 주기 build_buy_thresholds 가 config.ANALYSIS_THRESHOLDS 를 다시 읽는다. 그런데
-   · 메뉴 2-7 전체 종목 분석이 화면 문턱(BUY_SCORE·BUY_RSI_MAX·RISE_SCORE·BUY_VOL_STRENGTH)을
+   · 메뉴 2-8 전체 종목 분석이 화면 문턱(BUY_SCORE·BUY_RSI_MAX·RISE_SCORE·BUY_VOL_STRENGTH)을
      분석 수 분 동안 그 딕셔너리에 써 두었다가 되돌렸다 — 체결강도 옵션을 끄면 0.0 까지.
    · 백테스트 메뉴가 USE_MARKET_FILTER·CHART_LOOKBACK_DAYS 를 호출 동안 바꿨다 되돌렸다.
  그 창 안에서 실매매는 화면용으로 낮춘 문턱·꺼진 게이트로 판단할 수 있었다. 둘 다 화면
@@ -68,7 +68,7 @@ def test_guard_pattern_catches_the_old_forms():
 
 
 def test_market_analysis_worker_takes_thresholds_from_params(monkeypatch):
-    """2-7 워커는 화면 문턱을 params 로만 받는다 — 전역 설정이 바뀌지 않아도 결과가 같다."""
+    """2-8 워커는 화면 문턱을 params 로만 받는다 — 전역 설정이 바뀌지 않아도 결과가 같다."""
     n = 300
     df = pd.DataFrame({"date": pd.bdate_range("2025-01-02", periods=n).strftime("%Y%m%d"),
                        "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0, "volume": 1000.0})
