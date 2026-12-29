@@ -206,7 +206,7 @@ def _fetch_kis_weekly_domestic(code, lookback_days=1100):
         week_start = (now - timedelta(days=now.weekday())).strftime("%Y%m%d")
         if str(out.iloc[-1]['date']) >= week_start:
             reg = kis_regular_close(code, today_s)
-            if reg > 0 and reg != float(out.iloc[-1]['close']):
+            if reg and reg != float(out.iloc[-1]['close']):
                 out.loc[out.index[-1], 'close'] = reg
     return out
 
@@ -446,7 +446,9 @@ _KIS_REGULAR_CLOSE_CACHE = {}       # {(code, YYYYMMDD): close} — 하루 한 �
 
 
 def kis_regular_close(code, date_str):
-    """KIS 일별분봉(FHKST03010230)의 15:30 봉 종가 = 그날 KRX 정규장 종가(종가 단일가). 모르면 0.0.
+    """KIS 일별분봉(FHKST03010230)의 15:30 봉 종가 = 그날 KRX 정규장 종가(종가 단일가).
+
+    15:30 체결이 없으면 0.0, 조회에 실패해 모르면 None(부르는 쪽이 그 일봉을 캐시에 굳히지 않는다).
 
     [실측 2026-09-14~15 삼성전자] 정규장 종가 단일가는 249,000(15:30 분봉 시=고=저=종, 1,199,772주).
      그런데 KIS 일봉·일별시세·현재가의 종가는 16:00 부터 새벽 배치 전까지 **애프터마켓 최종가**
@@ -464,9 +466,10 @@ def kis_regular_close(code, date_str):
                   "FID_PW_DATA_INCU_YN": "N", "FID_FAKE_TICK_INCU_YN": "N"}
         data = _api().call_api("/uapi/domestic-stock/v1/quotations/inquire-time-dailychartprice",
                                "domestic", "quotations", "time_dailychart", params=params,
-                               tr_id="FHKST03010230", timeout=3, retries=0)
-        rows = data.get('output2') or [] if data.get('rt_cd') == '0' else []
-        close = 0.0
+                               tr_id="FHKST03010230", timeout=3, retries=2)
+        ok = data.get('rt_cd') == '0'
+        rows = data.get('output2') or [] if ok else []
+        close = 0.0 if ok else None
         for r in rows:
             if str(r.get('stck_bsop_date')) != date_str:
                 continue
@@ -478,20 +481,20 @@ def kis_regular_close(code, date_str):
             #  [2026-09-16 실측] 15:30 봉은 늦게 실린다(15:38 조회에 15:19 봉이 마지막, 20시엔 있음).
             #   없다고 15:19 봉(253,250)을 종가로 쓰면 틀린다 — 종가 단일가는 253,500 이었다.
             break
-        if close <= 0 and date_str == datetime.now().strftime("%Y%m%d"):
+        if not close and date_str == datetime.now().strftime("%Y%m%d"):
             close = _kis_closing_auction_print(code)
-        if close > 0:
+        if close:
             _KIS_REGULAR_CLOSE_CACHE[key] = close
         else:
             logger.debug(f"[Chart] {code} {date_str} 정규장 종가(15:30 봉)를 아직 얻지 못했습니다")
         return close
     except Exception as e:      # noqa: BLE001 - 보정 실패는 종전 값(임시 종가) 유지
         logger.debug(f"[Chart] {code} {date_str} 정규장 종가 조회 실패: {e}")
-        return 0.0
+        return None
 
 
 def _kis_closing_auction_print(code):
-    """오늘의 종가 단일가 체결(15:30:xx)을 시간대별체결(FHPST01060000)에서 읽는다. 없으면 0.0.
+    """오늘의 종가 단일가 체결(15:30:xx)을 시간대별체결(FHPST01060000)에서 읽는다. 없으면 0.0, 조회 실패면 None.
 
     분봉 API 의 15:30 봉이 실리기 전(휴게~저녁 초)에도 이 TR 은 15:30:28 체결을 바로 준다
     (실측 2026-09-16 15:38: 253,500 = 휴게 현재가 = 토스 휴게 캡처). 오늘 것만 조회된다.
@@ -500,9 +503,9 @@ def _kis_closing_auction_print(code):
         params = {"FID_COND_MRKT_DIV_CODE": "J", "FID_INPUT_ISCD": code, "FID_INPUT_HOUR_1": "153100"}
         data = _api().call_api("/uapi/domestic-stock/v1/quotations/inquire-time-itemconclusion",
                                "domestic", "quotations", "time_conclusion", params=params,
-                               tr_id="FHPST01060000", timeout=3, retries=0)
+                               tr_id="FHPST01060000", timeout=3, retries=2)
         if data.get('rt_cd') != '0':
-            return 0.0
+            return None
         for r in data.get('output2') or []:
             hh = str(r.get('stck_cntg_hour') or '')
             if "153000" <= hh <= "153059":
@@ -512,7 +515,7 @@ def _kis_closing_auction_print(code):
         return 0.0
     except Exception as e:      # noqa: BLE001
         logger.debug(f"[Chart] {code} 종가 단일가 체결 조회 실패: {e}")
-        return 0.0
+        return None
 
 
 def _kis_daily_close_is_provisional():
@@ -683,7 +686,9 @@ def get_chart_data(code, is_overseas=False, period_type='daily', realtime=True):
                 last_date = str(out.iloc[-1]['date'])
                 if last_date == datetime.now().strftime("%Y%m%d"):
                     reg = kis_regular_close(code, last_date)
-                    if reg > 0 and reg != float(out.iloc[-1]['close']):
+                    if reg is None:
+                        out.attrs['provisional_close'] = True   # 캐시에 굳히지 않는다(_get_cached_chart)
+                    elif reg > 0 and reg != float(out.iloc[-1]['close']):
                         logger.debug(f"[Chart] {code} 오늘 봉 종가 {out.iloc[-1]['close']:,.0f}(애프터 임시) → "
                                      f"정규장 종가 {reg:,.0f}")
                         out.loc[out.index[-1], 'close'] = reg

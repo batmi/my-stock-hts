@@ -598,7 +598,13 @@ def _get_cached_chart(code, is_overseas, is_index, fetch_func, realtime_overlay=
         except Exception as e:      # noqa: BLE001 - 복구가 복구를 죽이지 않게
             logger.debug(f"[Chart] {code} 반쪽 차트 병합 실패: {e}")
 
-    if df is not None and not df.empty and not partial:
+    #  [2026-12-29] 저녁에 정규장 종가를 못 받은 국내 일봉은 오늘 종가가 애프터 가격(임시값)이다. 봉 수는
+    #   온전하므로 'partial' 과 가른다 — 돌려주되 굳히지 않으면 다음 호출이 종가를 다시 받는다.
+    provisional = bool(getattr(df, 'attrs', {}).get('provisional_close')) if df is not None else False
+    if provisional:
+        logger.warning(f"[Chart] {code} 오늘 정규장 종가를 받지 못했습니다 — 캐시하지 않습니다(다음 호출에 다시 받습니다).")
+
+    if df is not None and not df.empty and not partial and not provisional:
         with _CHART_CACHE_LOCK:
             _CHART_CACHE[cache_key] = {
                 'df': df.copy(),
