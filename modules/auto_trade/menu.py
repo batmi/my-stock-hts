@@ -28,6 +28,7 @@ from modules import analysis, account # [수정] account 모듈 재사용
 import math # [추가] math 모듈
 from modules import db_manager # [추가] DB 매니저
 from modules import chart # [추가] 차트 모듈
+from modules import stock_search
 import re # [추가] 정규식 모듈
 import pandas as pd
 
@@ -89,23 +90,18 @@ def _select_stock_for_rules(allow_index_products=False):
     if choice == '5':
         utils.print_breadcrumb()
         hint = " [dim](KRX 금현물: KRXGOLD)[/dim]" if allow_index_products else ""
-        raw_input = Prompt.ask(f"종목코드(6자리/티커) 입력{hint} [dim](이전: b, 메인: q)[/dim]")
-        if raw_input and raw_input.lower() not in ['b', 'q']:
-            context.USER_ACTION_BREADCRUMB.append(f"[직접입력] {raw_input}")
-            from modules import market
-            product = market.resolve_index_product(raw_input) if allow_index_products else None
+        from modules import market
+        picked = stock_search.ask_stock(prefer_watchlist=True, hint=hint,
+                                        extra_codes=market.INDEX_PRODUCT_ALIASES if allow_index_products else ())
+        if picked:
+            code, name, is_overseas, _ = picked
+            product = market.resolve_index_product(code) if allow_index_products else None
             if product:
                 code, name, is_overseas = product
                 if not _confirm_index_product(code, name):
                     return None, None, False
-            elif raw_input.isdigit() and len(raw_input) == 6:
-                code = raw_input
-                name = api.get_stock_name_by_code(code, False) or code
-                is_overseas = False
             else:
-                code = raw_input.upper()
-                name = api.get_stock_name_by_code(code, True) or code
-                is_overseas = True
+                name = name or api.get_stock_name_by_code(code, is_overseas) or code
 
             if not product and not utils.validate_and_confirm_stock(
                     code, name, is_overseas, "이 종목을 선택하시겠습니까?"):

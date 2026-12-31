@@ -92,3 +92,24 @@ def test_main_chart_menu(mock_cp, mock_chart, mock_ask, mock_exit):
     # main.py에서 keyword args로 호출하므로 period_type/months 확인 (일봉 6개월)
     mock_chart.assert_called_with("005930", "삼성전자", False, period_type='daily', months=6)
     assert mock_exit.called
+
+
+@patch('main.os._exit')
+@patch('modules.chart.generate_visual_chart')
+def test_main_chart_menu_종목명으로_찾기(mock_chart, mock_exit):
+    """3-6 직접 입력에 이름을 넣고 목록에서 골라 차트까지 간다."""
+    from modules import stock_search
+    stocks = [stock_search.Stock("247540", "에코프로비엠", "", "코스닥", False, False, 300)]
+    _inputs = iter(["3", "6", "에코프로비엠", "1", "y", "2", "2"])
+    with patch('sys.argv', ['main.py']), \
+         patch('rich.prompt.Prompt.ask', side_effect=lambda *a, **k: next(_inputs, "q")), \
+         patch.object(stock_search, "load", side_effect={"KR": stocks, "US": []}.get), \
+         patch('api.get_current_price_data', return_value={'rt_cd': '0', 'output': {'stck_prpr': '100'}}), \
+         patch('config.session.initialize'), patch('config.session.load_stock_config'), \
+         patch('api.get_real_access_token'), patch('modules.auto_trade.ConclusionMonitor.start'), \
+         patch('modules.telegram_bot.TelegramCommander.start'):
+        try:
+            main.main()
+        except SystemExit:
+            pass
+    mock_chart.assert_called_with("247540", "에코프로비엠", False, period_type='daily', months=12)

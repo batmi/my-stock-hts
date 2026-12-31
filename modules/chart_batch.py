@@ -29,7 +29,7 @@ import config
 from core import context
 from core import jsonio
 from core import utils
-from modules import chart, web_dashboard
+from modules import chart, stock_search, web_dashboard
 
 logger = logging.getLogger(__name__)
 
@@ -547,19 +547,40 @@ def parse_direct_codes(text):
     return out
 
 
+def _code_item(code, ovs, name=""):
+    try:
+        name = name or api.get_stock_name_by_code(code, ovs) or code
+    except Exception as e:      # noqa: BLE001 - 이름은 표시용, 못 찾으면 코드로 그린다
+        logger.debug(f"[chart_batch] 종목명 조회 실패({code}): {e}")
+        name = code
+    return {"code": code, "name": name, "ovs": ovs}
+
+
 def _pick_direct():
-    raw = Prompt.ask("종목코드·티커를 쉼표나 공백으로 구분해 입력 [dim](예: 005930, 000660, NVDA · 이전: b)[/dim]")
+    """종목명·코드를 쉼표로 여러 개 받는다. 이름은 하나씩 목록에서 고르게 하고, 도중에 취소하면 아무것도 담지 않는다.
+
+    띄어쓰기로 늘어놓은 코드(005930 000660 NVDA)도 받는다."""
+    raw = Prompt.ask("종목명·종목코드·티커를 쉼표로 구분해 입력 [dim](예: 삼성전자, 000660, NVDA · 이전: b)[/dim]")
     config.console.print()
     if not raw or raw.strip().lower() in ("b", "q"):
         return []
-    items = []
-    for code, ovs in parse_direct_codes(raw):
-        try:
-            name = api.get_stock_name_by_code(code, ovs) or code
-        except Exception as e:      # noqa: BLE001 - 이름은 표시용, 못 찾으면 코드로 그린다
-            logger.debug(f"[chart_batch] 종목명 조회 실패({code}): {e}")
-            name = code
-        items.append({"code": code, "name": name, "ovs": ovs})
+    items, skipped = [], []
+    for text in filter(None, (piece.strip() for piece in raw.split(","))):
+        codes = stock_search.split_codes(text)
+        if codes:
+            items += [_code_item(code, ovs) for code, ovs in parse_direct_codes(" ".join(codes))]
+            continue
+        picked = stock_search.resolve(text, prefer_watchlist=True, enter_label="건너뛰기")
+        if picked is None:
+            return []
+        if picked:
+            items.append(_code_item(picked[0], picked[2], picked[1]))
+        else:
+            skipped.append(text)
+    if skipped:
+        #  메뉴로 돌아가면 화면이 지워지므로 멈춰서 알린다.
+        config.console.print(f"[yellow]담지 않은 입력: {escape(', '.join(skipped))}[/yellow]")
+        utils.pause()
     return items
 
 

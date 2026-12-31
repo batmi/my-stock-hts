@@ -2044,7 +2044,7 @@ def view_trade_history():
     
     menu_items = [
         ("1", "전체 내역 (최신순 50건)", "All - Latest 50"), ("2", "최근 30일 내역", "Last 30 Days"),
-        ("3", "종목코드(티커) 검색", "Search by Ticker"), ("4", "전체 거래 내역 저장", "Save to Excel")
+        ("3", "종목명·코드 검색", "Search by Name or Ticker"), ("4", "전체 거래 내역 저장", "Save to Excel")
     ]
     choice = utils.show_menu("거래 내역 조회 옵션 (Trade History Options)", menu_items, default_choice="1")
     logger.debug(f"[HISTORY_DEBUG] 사용자 선택: {choice}")
@@ -2101,7 +2101,7 @@ def view_trade_history():
             return
     elif choice == "3":
         config.console.print()
-        keyword = Prompt.ask("검색할 종목코드(티커) 입력 [dim](이전: b, 메인: q)[/dim]")
+        keyword = Prompt.ask("검색할 종목명 또는 종목코드(티커) 입력 [dim](이전: b, 메인: q)[/dim]")
         config.console.print()
         if keyword.lower() in ['b', 'q']: return False
         context.USER_ACTION_BREADCRUMB.append(f"[검색] {keyword}")

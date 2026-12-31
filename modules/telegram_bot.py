@@ -15,7 +15,7 @@ from core import utils
 from core import indicators
 from core import trade_tags
 from core import tv_scanner
-from modules import analysis, account, chart, db_manager, auto_trade, market, theme_analysis
+from modules import analysis, account, chart, db_manager, auto_trade, market, theme_analysis, stock_search
 from modules.auto_trade import AutoTrader
 from core.executors import bot_executor
 from modules.scheduler import SystemScheduler
@@ -373,7 +373,7 @@ class TelegramCommander:
         if keyword:
             code, name, _ = self._resolve_stock(keyword)
             if not code:
-                return f"⚠️ '{keyword}' 종목을 찾을 수 없습니다."
+                return stock_search.candidates_text(keyword, "/stats <종목>")
             filter_code = code
 
         from collections import Counter
@@ -769,7 +769,8 @@ class TelegramCommander:
             "• /addrestrict <종목> [사유] : 제한 종목 추가\n"
             "• /delrestrict <종목> : 제한 종목 해제\n"
             "• /log : 최근 시스템 트레이딩 로그\n"
-            "• /help : 명령어 목록 확인"
+            "• /help : 명령어 목록 확인\n\n"
+            "💡 <종목>에는 코드나 이름을 씁니다. 관심 종목이 아니어도 되고, 이름이 정확하지 않으면 후보를 답합니다."
         )
 
     def _cmd_report(self, args):
@@ -819,8 +820,9 @@ class TelegramCommander:
         if not args: return "⚠️ 종목명이나 코드를 입력해주세요.\n예: /signal 삼성전자"
         keyword = " ".join(args)
         code, name, _ = self._resolve_stock(keyword)
-        display_name = f"{name}({code})" if code else keyword
-        self._send_reply(f"⏳ '{display_name}' 기술적 분석 및 진단 중...\n(데이터 조회 및 지표 계산에 약간의 시간이 소요될 수 있습니다)")
+        if not code:
+            return stock_search.candidates_text(keyword, "/signal_<종목>")
+        self._send_reply(f"⏳ '{name}({code})' 기술적 분석 및 진단 중...\n(데이터 조회 및 지표 계산에 약간의 시간이 소요될 수 있습니다)")
         return self._analyze_stock(keyword)
         
     def _cmd_analyze(self, args):
@@ -829,7 +831,7 @@ class TelegramCommander:
         keyword = " ".join(args)
         code, name, is_overseas = self._resolve_stock(keyword)
         if not code:
-            return f"⚠️ '{keyword}' 종목을 찾을 수 없습니다."
+            return stock_search.candidates_text(keyword, "/analyze_<종목>")
 
         self._send_reply(f"⏳ '{name}({code})' 심층 진단 중...\n(차트 분석 + AI 모멘텀 분석 중이므로 10~20초 소요됩니다)")
         
@@ -956,9 +958,9 @@ class TelegramCommander:
         
         if subcmd == "a":
             if len(args) < 3: return "⚠️ 사용법: /memo a [종목명/코드] [메모 내용...]"
-            code, name, _ = self._resolve_stock(args[1])
-            if not code: return f"⚠️ '{args[1]}' 종목을 찾을 수 없습니다."
-            memo_text = " ".join(args[2:])
+            code, name, _, keyword, rest = self._take_stock(args[1:], rest_min=1)
+            memo_text = " ".join(rest)
+            if not code: return stock_search.candidates_text(keyword, f"/memo a <종목> {memo_text}")
             if utils.add_stock_memo(code, name, memo_text):
                 return f"✅ '{name}' 종목에 메모가 추가되었습니다."
             return "⚠️ 메모 추가에 실패했습니다."
@@ -978,8 +980,9 @@ class TelegramCommander:
                     return f"⚠️ 메모(ID: {target})를 찾을 수 없습니다."
                 return f"🗑 메모(ID: {target})가 삭제되었습니다."
             else:
-                code, name, _ = self._resolve_stock(" ".join(args[1:]))
-                if not code: return f"⚠️ '{target}' 종목을 찾을 수 없습니다."
+                target = " ".join(args[1:])
+                code, name, _ = self._resolve_stock(target)
+                if not code: return stock_search.candidates_text(target, "/memo d <종목>")
                 n = utils.delete_all_stock_memos(code)
                 if n is None:
                     return f"⚠️ 메모 DB 오류로 '{name}' 종목의 메모를 삭제하지 못했습니다. (로그를 확인하세요)"
@@ -991,7 +994,7 @@ class TelegramCommander:
             # 특정 종목 상세 조회
             keyword = " ".join(args)
             code, name, _ = self._resolve_stock(keyword)
-            if not code: return f"⚠️ '{keyword}' 종목을 찾을 수 없습니다."
+            if not code: return stock_search.candidates_text(keyword, "/memo <종목>")
             memos = utils.get_stock_memos(code)
             if not memos: return f"📭 '{name}' 종목에 저장된 메모가 없습니다."
             
@@ -1153,12 +1156,11 @@ class TelegramCommander:
         if not args:
             return "⚠️ 사용법: /addrestrict <종목명/코드> [사유]\n(예: /addrestrict 삼성전자 어닝쇼크)"
             
-        keyword = args[0]
-        code, name, is_overseas = self._resolve_stock(keyword)
+        code, name, is_overseas, keyword, rest = self._take_stock(args)
         if not code:
-            return f"⚠️ '{keyword}' 종목을 찾을 수 없습니다."
+            return stock_search.candidates_text(keyword, " ".join(["/addrestrict <종목>"] + rest))
             
-        memo = " ".join(args[1:]) if len(args) > 1 else "텔레그램 원격 차단"
+        memo = " ".join(rest) or "텔레그램 원격 차단"
         
         auto_trade.add_restricted_stock(code, name, memo, is_overseas=is_overseas)
 
@@ -1191,7 +1193,7 @@ class TelegramCommander:
         keyword = " ".join(args)
         code, name, _ = self._resolve_stock(keyword)
         if not code:
-            return f"⚠️ '{keyword}' 종목을 찾을 수 없습니다."
+            return stock_search.candidates_text(keyword, "/delrestrict <종목>")
             
         data = auto_trade.load_restricted_stocks()
         if code not in data:
@@ -1948,10 +1950,6 @@ class TelegramCommander:
 
     def _resolve_stock(self, keyword):
         """종목명/코드를 입력받아 (코드, 이름, 해외여부)를 반환하는 헬퍼 함수"""
-        code = None
-        name = None
-        is_overseas = False
-        
         # 0. 시장 지수 검색 (종목보다 우선)
         from modules import market
         domestic_map = {
@@ -1979,25 +1977,51 @@ class TelegramCommander:
             if keyword.upper() == item['code'] or keyword.lower() == item['name'].lower():
                 return item['code'], item['name'], True
         
-        # 2. 등록된 종목이 아니면 입력값을 코드로 간주하거나 이름으로 검색 시도
-        if len(keyword) == 6 and keyword[0].isdigit() and keyword.isalnum():
-            code = keyword
-            name = api.get_stock_name_by_code(code, False) or keyword
-            is_overseas = False
-        # 영문/숫자/특수문자(.-)로 구성된 경우 해외 티커로 간주 (한글 제외)
-        elif all(ord(c) < 128 for c in keyword):
+        # 2. 등록된 종목이 아니면 코드로 보거나, 전체 종목에서 이름으로 찾는다.
+        if stock_search.is_kr_code(keyword):
             code = keyword.upper()
-            name = api.get_stock_name_by_code(code, True) or keyword
-            is_overseas = True
-        
-        return code, name, is_overseas
+            return code, api.get_stock_name_by_code(code, False) or code, False
+
+        #  답장으로만 고를 수 있어, 정확히 같은 종목이 하나뿐일 때만 그 종목으로 정한다. 여럿이거나 이름의 일부면
+        #  (None, None, False) 를 주고, 부른 쪽이 stock_search.candidates_text 로 후보를 답한다.
+        exact = stock_search.find_exact([keyword])[keyword]
+        if len(exact) == 1:
+            s = exact[0]
+            if not s.is_overseas:
+                return s.code, s.name, False
+            name = api.get_stock_name_by_code(s.code, True)
+            return s.code, (name if name and name != s.code else s.name_en), True
+        #  종목 파일에 없는 티커(^GSPC·갓 상장한 종목)나 미국 목록을 못 받은 때는 영문 한 단어를 티커로 본다.
+        if not exact and keyword.isascii() and len(keyword.split()) == 1:
+            us = stock_search.load("US")
+            if us is None or not stock_search.search(keyword, (stock_search.load("KR") or []) + us):
+                code = keyword.upper()
+                return code, api.get_stock_name_by_code(code, True) or keyword, True
+
+        return None, None, False
+
+    def _take_stock(self, args, rest_min=0):
+        """'<종목> <내용...>' 에서 앞의 종목을 떼어 (코드, 이름, 해외여부, 종목으로 읽은 글자, 나머지 낱말)을 준다.
+
+        'LG 전자 악재' 처럼 띄어 쓴 이름을 'LG' 로 읽지 않도록 긴 것부터 맞춰 본다. rest_min 은 내용으로 남길 낱말 수다."""
+        lengths = range(min(len(args) - rest_min, 6), 1, -1)
+        heads = {n: " ".join(args[:n]) for n in lengths}
+        registered = {"".join(item['name'].split()).lower() for key in ("stocks_kr", "etfs_kr", "stocks_us", "etfs_us")
+                      for item in config.session.stock_data.get(key, [])}
+        exact = stock_search.find_exact(heads.values()) if heads else {}
+        for n, head in heads.items():
+            if len(exact[head]) == 1 or "".join(head.split()).lower() in registered:
+                code, name, is_overseas = self._resolve_stock(head)
+                if code:
+                    return code, name, is_overseas, head, args[n:]
+        return (*self._resolve_stock(args[0]), args[0], args[1:])
 
     def _analyze_stock(self, keyword):
         """특정 종목 기술적 분석 및 진단"""
         code, name, is_overseas = self._resolve_stock(keyword)
         
         if not code:
-            return f"⚠️ '{keyword}' 종목을 찾을 수 없습니다.\n관심 종목에 등록된 종목명이나 코드를 입력해주세요."
+            return stock_search.candidates_text(keyword, "/signal_<종목>")
 
         # [추가] 개별 룰 존재 여부 확인
         custom_rule = db_manager.db.get_stock_strategy(code)
@@ -2283,7 +2307,8 @@ class TelegramCommander:
         code, name, is_overseas = self._resolve_stock(keyword)
         
         if not code:
-            self._send_reply(f"⚠️ '{keyword}' 종목을 찾을 수 없습니다.")
+            flag = {'hourly': 'h_', 'intraday': 'm_'}.get(period_type, '')
+            self._send_reply(stock_search.candidates_text(keyword, f"/chart_{flag}<종목>"))
             return
             
         # [추가] 제한 종목 및 개별 룰 로드

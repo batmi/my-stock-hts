@@ -48,6 +48,7 @@ import json
 import math
 import re
 from modules import db_manager
+from modules import stock_search
 #  [C2 · 2026-10-25] 판정 핵심(채점·종목 상태 분류·지수 국면 분류·52주 위치)은 modules/judgment.py 로 옮겼다. 화면·조회와
 #   섞인 이 파일에서 매매 판정만 따로 읽고 시험하게 하려는 것이다. 여기서 같은 이름을 다시 import 한다 — analysis.X 로
 #   부르고 patch 하는 곳(엔진·백테스트·감사 도구·테스트)이 그대로 돈다. 채점의 patch 지점은 analysis.calculate_score 하나다.
@@ -1797,10 +1798,11 @@ def _load_analysis_result(market_type):
     else:
         return _load_analysis_result_logic(market_type)
 
-def _get_master_stock_list(market_type, announce_cached=True):
+def _get_master_stock_list(market_type, quiet=False):
     """(내부함수) 마스터 파일 다운로드 및 파싱하여 종목 리스트 반환
 
-    announce_cached=False 면 오늘 받은 파일을 다시 쓸 때의 안내 줄을 찍지 않는다."""
+    quiet=True 면 화면에 아무것도 그리지 않는다(실패는 로그). 텔레그램 스레드가 읽을 때 쓰는 사람의
+    화면에 진행 막대가 끼어들지 않게 하고, 부르는 쪽이 진행 표시를 따로 띄울 때도 쓴다."""
     base_dir = getattr(config, 'DATA_DIR', 'data')
     if not os.path.exists(base_dir):
         os.makedirs(base_dir)
@@ -1828,7 +1830,7 @@ def _get_master_stock_list(market_type, announce_cached=True):
             file_time = datetime.fromtimestamp(os.path.getmtime(zip_path))
             if file_time.date() == datetime.now().date():
                 need_download = False
-                if announce_cached:
+                if not quiet:
                     config.console.print(f"[dim]{market_type} 마스터 파일이 최신입니다. (기존 파일 사용)[/dim]")
 
         if need_download:
@@ -1843,7 +1845,8 @@ def _get_master_stock_list(market_type, announce_cached=True):
                 TransferSpeedColumn(),
                 "•",
                 TimeRemainingColumn(),
-                console=config.console
+                console=config.console,
+                disable=quiet
             ) as progress:
                 task_id = progress.add_task(f"[cyan]{market_type} 마스터 파일 다운로드...[/cyan]", total=None)
                 
@@ -1857,7 +1860,8 @@ def _get_master_stock_list(market_type, announce_cached=True):
                 TextColumn("[progress.description]{task.description}"),
                 BarColumn(),
                 console=config.console,
-                transient=True
+                transient=True,
+                disable=quiet
             ) as progress:
                 progress.add_task(f"[cyan]{market_type} 데이터 압축 해제 중...[/cyan]", total=None)
                 with zipfile.ZipFile(zip_path, 'r') as zip_ref:
@@ -1871,7 +1875,8 @@ def _get_master_stock_list(market_type, announce_cached=True):
             BarColumn(),
             TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
             console=config.console,
-            transient=True
+            transient=True,
+            disable=quiet
         ) as progress:
             task = progress.add_task(f"[cyan]{market_type} 종목 리스트 파싱 중...[/cyan]", total=file_size)
             
@@ -1909,7 +1914,10 @@ def _get_master_stock_list(market_type, announce_cached=True):
                     except Exception:
                         continue
     except Exception as e:
-        config.console.print(f"[red]{market_type} 마스터 파일 처리 실패: {e}[/red]")
+        if quiet:
+            logger.warning(f"{market_type} 마스터 파일 처리 실패: {e}")
+        else:
+            config.console.print(f"[red]{market_type} 마스터 파일 처리 실패: {e}[/red]")
         
     return stock_list
 
@@ -2042,46 +2050,12 @@ def diagnose_stock(target_code=None, target_name=None, target_is_overseas=False)
         context.USER_ACTION_BREADCRUMB.append(f"[{choice}] {menu_map.get(choice, '')}")
 
         if choice == '5':
-            # 직접 입력 로직
-            from modules import manage
-            # manage.get_current_price는 출력을 포함하므로, 여기서는 간단히 입력만 받음
             utils.print_breadcrumb()
-            raw_input = Prompt.ask("종목코드(6자리/티커) 또는 종목명 [dim](이전: b, 메인: q)[/dim]")
-            config.console.print()
-            if not raw_input or raw_input.lower() in ['b', 'q']: return
-            context.USER_ACTION_BREADCRUMB.append(f"[직접입력] {raw_input}")
-            
-            # manage 모듈의 _resolve_stock 로직과 유사하게 처리하거나 utils 활용
-            # 여기서는 utils가 없으므로 telegram_bot의 로직을 참고하여 간단히 구현
-            if len(raw_input) == 6 and raw_input[0].isdigit() and raw_input.isalnum():
-                code = raw_input
-                name = api.get_stock_name_by_code(code, False) or code
-                is_overseas = False
-            elif all(ord(c) < 128 for c in raw_input): # 해외 티커 가정
-                code = raw_input.upper()
-                name = api.get_stock_name_by_code(code, True) or code
-                is_overseas = True
-            else:
-                # 한글 종목명 검색 시도 (config.session.stock_data 활용)
-                found = False
-                for key in ['stocks_kr', 'etfs_kr']:
-                    for item in config.session.stock_data.get(key, []):
-                        if item['name'] == raw_input:
-                            code, name, is_overseas = item['code'], item['name'], False
-                            found = True; break
-                    if found: break
-                if not found:
-                    for key in ['stocks_us', 'etfs_us']:
-                        for item in config.session.stock_data.get(key, []):
-                            if item['name'].lower() == raw_input.lower():
-                                code, name, is_overseas = item['code'], item['name'], True
-                                found = True; break
-                        if found: break
-                
-                if not found:
-                    config.console.print(f"[red]'{raw_input}'을(를) 찾을 수 없습니다. 코드로 입력해주세요.[/red]")
-                    return False
-                    
+            picked = stock_search.ask_stock(prefer_watchlist=True)
+            if not picked: return False
+            code, name, is_overseas, _ = picked
+            name = name or api.get_stock_name_by_code(code, is_overseas) or code
+
             if not utils.validate_and_confirm_stock(code, name, is_overseas, "이 종목으로 분석을 진행하시겠습니까?"):
                 return False
         else:

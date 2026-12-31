@@ -21,6 +21,7 @@ from modules import chart
 import logging
 from modules import market # [추가] 통합 지수 리스트 참조용
 from modules import db_manager # [추가]
+from modules import stock_search
 import json
 
 logger = logging.getLogger(__name__)
@@ -1937,19 +1938,10 @@ def run_backtest():
 
         if sub_choice == '6':
             utils.print_breadcrumb()
-            raw_input = Prompt.ask("종목코드(6자리/티커) 입력 [dim](이전: b, 메인: q)[/dim]")
-            config.console.print()
-            if raw_input and raw_input.lower() not in ['b', 'q']:
-                context.USER_ACTION_BREADCRUMB.append(f"[직접입력] {raw_input}")
-                if raw_input.isdigit() and len(raw_input) == 6:
-                    code = raw_input
-                    name = api.get_stock_name_by_code(code, False) or code
-                    is_overseas = False
-                else:
-                    code = raw_input.upper()
-                    name = api.get_stock_name_by_code(code, True) or code
-                    is_overseas = True
-                    
+            picked = stock_search.ask_stock(prefer_watchlist=True)
+            if picked:
+                code, name, is_overseas, _ = picked
+                name = name or api.get_stock_name_by_code(code, is_overseas) or code
                 if not utils.validate_and_confirm_stock(code, name, is_overseas, "이 종목으로 백테스팅을 진행하시겠습니까?"):
                     continue
         elif sub_choice == '5':

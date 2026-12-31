@@ -44,6 +44,7 @@ from core import utils
 from core import indicators
 from modules import market, analysis, chart, chart_batch, account, manage, trading, backtest, settings, db_manager
 from modules import auto_trade, telegram_bot, theme_analysis, db_queue # [추가]
+from modules import stock_search
 from modules.reserved_order_monitor import ReservedOrderMonitor # [추가] 예약주문 모니터
 
 config.console.print("  - 모듈 로딩 완료. 시스템 사전 점검을 준비합니다.\n")
@@ -1627,19 +1628,10 @@ def main():
 
                         if sub_choice == '6':
                             utils.print_breadcrumb()
-                            raw_input = Prompt.ask("종목코드(6자리/티커) 입력 [dim](이전: b, 메인: q)[/dim]")
-                            config.console.print()
-                            if raw_input and raw_input.lower() not in ['b', 'q']:
-                                context.USER_ACTION_BREADCRUMB.append(f"[직접입력] {raw_input}")
-                                if raw_input.isdigit() and len(raw_input) == 6:
-                                    target_code = raw_input
-                                    target_name = api.get_stock_name_by_code(target_code, False) or target_code
-                                    target_ovs = False
-                                else:
-                                    target_code = raw_input.upper()
-                                    target_name = api.get_stock_name_by_code(target_code, True) or target_code
-                                    target_ovs = True
-                                    
+                            picked = stock_search.ask_stock(prefer_watchlist=True)
+                            if picked:
+                                target_code, target_name, target_ovs, _ = picked
+                                target_name = target_name or api.get_stock_name_by_code(target_code, target_ovs) or target_code
                                 if not utils.validate_and_confirm_stock(target_code, target_name, target_ovs, "이 종목으로 차트 분석을 진행하시겠습니까?"):
                                     target_code = None
                         elif sub_choice == '5':

@@ -4,7 +4,6 @@
 외부 인터페이스는 패키지(__init__)가 재수출한다.
 """
 import logging
-from rich.markup import escape
 from rich.prompt import Prompt
 from rich.table import Table
 from rich import box
@@ -457,101 +456,6 @@ def show_extended_info(code, is_overseas, basic_output=None):
                     table_d.add_section()
             config.console.print(table_d)
 
-SEARCH_RESULT_MAX = 20     # 이름 검색 결과를 한 화면에 보여 주는 최대 개수
-
-
-def _find_by_name(text):
-    """입력을 종목 이름으로 찾는다. 후보 목록을 주고, **입력이 코드라 바로 조회하면 되면 None**이다."""
-    parts = text.split()
-    if stock_search.is_kr_code(parts[-1]):
-        return None                     # '005930' 또는 '삼성전자 005930'
-
-    #  국내 목록은 자기 진행 막대를 그린다. rich 는 진행 표시를 겹쳐 띄우지 못하므로 status 밖에서 읽는다.
-    kr = stock_search.load("KR")
-    with config.console.status("[cyan]미국 종목 목록 확인 중...[/cyan]"):
-        us = stock_search.load("US")
-
-    ticker = parts[-1].upper()
-    is_ticker = any(s.code == ticker for s in us or [])
-    if len(parts) == 1 and text.isascii():
-        #  KT·SK·GS 처럼 국내 회사 이름이기도 한 티커는 어느 쪽인지 알 수 없으므로 목록에서 고르게 한다.
-        same_kr_name = any(s.name.upper() == ticker for s in kr or [])
-        if is_ticker and not same_kr_name:
-            return None
-        if us is None and not same_kr_name:
-            config.console.print("[yellow]미국 종목 목록을 받지 못해 입력한 값을 티커로 보고 조회합니다.[/yellow]")
-            return None
-
-    if kr is None and us is None:
-        config.console.print("[yellow]종목 목록을 받지 못해 이름으로 찾을 수 없습니다. 종목코드로 입력해주세요.[/yellow]")
-        return []
-    if us is None:
-        config.console.print("[yellow]미국 종목 목록을 받지 못해 국내 종목만 검색했습니다.[/yellow]")
-    elif kr is None:
-        config.console.print("[yellow]국내 종목 목록을 받지 못해 미국 종목만 검색했습니다.[/yellow]")
-
-    found = stock_search.search(text, (kr or []) + (us or []))
-    if not found and len(parts) > 1 and is_ticker:
-        return None                     # '내가 붙인 이름 NVDA'
-    if not found:
-        config.console.print(f"[yellow]'{escape(text)}' 검색 결과가 없습니다.[/yellow]")
-    return found
-
-
-def _ask_stock():
-    """종목명·코드를 받아 (코드, 이름 또는 '', 해외 여부, 그룹 기본 번호)를 준다. 취소하면 None."""
-    while True:
-        text = Prompt.ask("종목명 또는 종목코드(6자리/티커) [dim](이전: b, 메인: q)[/dim]").strip()
-        config.console.print()
-        if text.lower() in ['b', 'q']: return None
-        if not text:
-            config.console.print("[yellow]종목명이나 종목코드를 입력해주세요.[/yellow]\n")
-            continue
-        logger.info(f"운영자 실행: {' - '.join(context.USER_ACTION_BREADCRUMB + [f'[종목조회] {text}'])}")
-
-        found = _find_by_name(text)
-        if found is None:
-            context.USER_ACTION_BREADCRUMB.append(f"[종목조회] {text}")
-            parts = text.split()
-            code = parts[-1].upper()
-            return code, " ".join(parts[:-1]), not stock_search.is_kr_code(code), "1"
-        if not found:
-            config.console.print()
-            continue
-
-        shown = found[:SEARCH_RESULT_MAX]
-        config.console.print(f"'{escape(text)}' 검색 결과 {len(found)}개\n")
-        table = Table(box=box.ROUNDED)
-        table.add_column("번호", justify="right", no_wrap=True)
-        table.add_column("종목명", overflow="fold")
-        for header in ("코드", "시장", "구분"):
-            table.add_column(header, no_wrap=True)
-        for i, s in enumerate(shown, 1):
-            #  해외 종목은 한글로 찾아도 영문 이름으로 보여 준다(2026-12-31 운용자 지시).
-            table.add_row(str(i), escape(s.name_en if s.is_overseas else s.name), s.code, s.market, "ETF" if s.is_etf else "주식")
-        config.console.print(table)
-        if len(found) > len(shown):
-            config.console.print(f"[dim]외 {len(found) - len(shown)}개 — 이름을 더 길게 입력하면 좁혀집니다[/dim]")
-        config.console.print()
-
-        while True:
-            sel = Prompt.ask("번호 선택 [dim](다시 검색: Enter, 이전: b, 메인: q)[/dim]",
-                             default="", show_default=False).strip()
-            config.console.print()
-            if sel.lower() in ['b', 'q']: return None
-            if not sel: break
-            if sel.isdecimal() and 1 <= int(sel) <= len(shown):
-                s = shown[int(sel) - 1]
-                name = s.name
-                if s.is_overseas:
-                    #  티커를 직접 넣었을 때와 같은 이름(NVIDIA Corporation). 못 찾으면 코드가 그대로 온다 → 파일의 영문명.
-                    name = api.get_stock_name_by_code(s.code, True)
-                    if not name or name == s.code: name = s.name_en
-                context.USER_ACTION_BREADCRUMB.append(f"[종목조회] {name} ({s.code})")
-                return s.code, name, s.is_overseas, str(1 + s.is_etf + 2 * s.is_overseas)
-            config.console.print("[red]올바른 번호를 입력해주세요.[/red]\n")
-
-
 def get_current_price(mode='add'):
     config.console.print()
     # [로그] 메뉴 진입
@@ -559,7 +463,7 @@ def get_current_price(mode='add'):
         config.console.print(f"[dim cyan][TRACE] 종목 검색/추가 메뉴 진입[/dim cyan]")
 
     utils.print_breadcrumb()
-    picked = _ask_stock()
+    picked = stock_search.ask_stock()
     if not picked: return False
     code, guessed_name, is_overseas, group_default = picked
 
@@ -954,16 +858,10 @@ def add_new_stock_memo():
 
     if cat_choice == '5':
         utils.print_breadcrumb()
-        raw_input = Prompt.ask("종목코드(6자리/티커) 또는 종목명 [dim](이전: b, 메인: q)[/dim]")
-        config.console.print()
-        if not raw_input or raw_input.lower() in ['b', 'q']: return False
-        
-        parts = raw_input.split()
-        code = parts[-1].upper()
-        guessed_name = " ".join(parts[:-1])
-        is_overseas = not (len(code) == 6 and code[0].isdigit() and code.isalnum())
-        
-        name = guessed_name if guessed_name else api.get_stock_name_by_code(code, is_overseas)
+        picked = stock_search.ask_stock(prefer_watchlist=True)
+        if not picked: return False
+        code, name, is_overseas, _ = picked
+        name = name or api.get_stock_name_by_code(code, is_overseas)
         if not name or name in ["Npay 증권", "네이버 페이 증권", "증권"]: name = code
     else:
         group_map = {"1": ("stocks_kr", "국내 주식"), "2": ("etfs_kr", "국내 ETF"), "3": ("stocks_us", "미국 주식"), "4": ("etfs_us", "미국 ETF")}

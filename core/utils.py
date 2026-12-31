@@ -728,14 +728,18 @@ def select_target_stock():
     if item:
         if item['code'] == 'DIRECT':
             print_breadcrumb()
-            code = Prompt.ask("종목코드(티커) 입력 [dim](이전: b, 메인: q)[/dim]").upper()
-            config.console.print()
-            if code.lower() in ['b', 'q']:
+            #  지연 임포트 — core 는 상위 계층을 import 시점에 끌어오지 않는다
+            import api
+            from modules import stock_search
+            picked = stock_search.ask_stock(prefer_watchlist=True)
+            if not picked:
                 return None, None, None
-                
-            context.USER_ACTION_BREADCRUMB.append(f"[직접입력] {code}")
-            import api      # 지연 임포트 — core 는 상위 계층을 import 시점에 끌어오지 않는다
-            name = api.get_stock_name_by_code(code, is_overseas)
+            code, name, picked_overseas, _ = picked
+            if picked_overseas != is_overseas:
+                #  이름 검색은 국내·미국을 함께 찾으므로 앞에서 고른 국가와 다를 수 있다. 종목의 국가를 따른다.
+                is_overseas = picked_overseas
+                config.console.print(f"[yellow]앞에서 고른 국가와 달리 {'미국' if is_overseas else '국내'} 종목으로 진행합니다.[/yellow]")
+            name = name or api.get_stock_name_by_code(code, is_overseas)
             if not name or name in ["Npay 증권", "네이버 페이 증권", "증권"]: name = code
             
             if not validate_and_confirm_stock(code, name, is_overseas, "이 종목으로 주문을 진행하시겠습니까?"):

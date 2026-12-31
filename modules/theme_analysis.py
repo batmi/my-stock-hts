@@ -10,6 +10,7 @@ import time
 from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn, TimeRemainingColumn
 from rich.table import Table
 from rich import box
+from rich.markup import escape
 from rich.prompt import Prompt
 from rich.padding import Padding
 from core import utils
@@ -19,6 +20,7 @@ from core import context # [추가]
 from modules import prompts # [추가] 외부 프롬프트 템플릿 로드
 from core.executors import ai_executor, io_executor
 from modules import db_manager
+from modules import stock_search
 
 # [최적화] google.genai(httpx·pydantic 등 포함)는 AI 기능 최초 사용 시점에 지연 임포트한다
 # → 프로그램 시작 시간 단축 (라즈베리파이에서 특히 유효).
@@ -1256,22 +1258,28 @@ def _show_naver_themes():
     config.console.print()
     ans = Prompt.ask("개별 종목 상세 분석을 진행하시겠습니까?", choices=["y", "n"], default="n")
     if ans.lower() == 'y':
-        target_code = Prompt.ask("분석할 종목의 티커/코드를 입력하세요").strip()
-        
-        found_code = None
-        found_name = None
-        for code, name in stock_map.items():
-            if code.upper() == target_code.upper():
-                found_code = code
-                found_name = name
-                break
-                
+        found_code, found_name = _ask_result_stock(stock_map)
         if found_code:
             from modules import analysis
             config.console.print(f"\n[bold green]>> {found_name}({found_code}) 개별 종목 심층 분석 실행[/bold green]")
             analysis.diagnose_stock(target_code=found_code, target_name=found_name, target_is_overseas=False)
-        else:
-            config.console.print(f"[red]입력한 종목('{target_code}')을 검색 결과(주도주)에서 찾을 수 없습니다.[/red]")
+
+def _ask_result_stock(stock_map):
+    """화면에 나온 결과({코드: 이름}) 안에서 종목명이나 코드로 하나를 고른다. 못 고르면 (None, None)."""
+    text = Prompt.ask("분석할 종목의 종목명 또는 코드를 입력하세요").strip()
+    key = "".join(text.split()).lower()
+    if not key:
+        return None, None
+    names = {code: "".join(str(name).split()).lower() for code, name in stock_map.items()}
+    hits = ([c for c in stock_map if c.lower() == key] or [c for c in stock_map if names[c] == key]
+            or [c for c in stock_map if key in names[c]])
+    if not hits:
+        config.console.print(f"[red]입력한 종목('{escape(text)}')을 검색 결과에서 찾을 수 없습니다.[/red]")
+        return None, None
+    if len(hits) == 1:
+        return hits[0], stock_map[hits[0]]
+    _, item = utils.search_stock_in_list([{"code": c, "name": stock_map[c]} for c in hits], title="맞는 종목이 여럿입니다")
+    return (item["code"], item["name"]) if item else (None, None)
 
 def _analyze_with_gemini_ui():
     """Gemini 분석 실행 및 UI 출력 (마진 적용)"""
@@ -1341,40 +1349,11 @@ def _analyze_stock_ui():
     
     if choice == '5':
         utils.print_breadcrumb()
-        keyword = Prompt.ask("종목코드(6자리/티커) 또는 종목명 입력 [dim](이전: b, 메인: q)[/dim]")
-        config.console.print()
-        if not keyword or keyword.lower() in ['b', 'q']: return
-        context.USER_ACTION_BREADCRUMB.append(f"[직접입력] {keyword}")
-        
-        # 1. 등록된 관심 종목에서 검색
-        all_stocks = config.session.stock_data.get("stocks_kr", []) + config.session.stock_data.get("etfs_kr", [])
-        for item in all_stocks:
-            if keyword == item['code'] or keyword == item['name']:
-                code, name, is_overseas = item['code'], item['name'], False
-                break
-                
-        if not code:
-            all_us = config.session.stock_data.get("stocks_us", []) + config.session.stock_data.get("etfs_us", [])
-            for item in all_us:
-                if keyword.upper() == item['code'] or keyword.lower() == item['name'].lower():
-                    code, name, is_overseas = item['code'], item['name'], True
-                    break
-                    
-        # 2. 미등록 종목인 경우 입력값 분석
-        if not code:
-            if len(keyword) == 6 and keyword[0].isdigit() and keyword.isalnum():
-                code = keyword
-                name = api.get_stock_name_by_code(code, False) or keyword
-                is_overseas = False
-            elif all(ord(c) < 128 for c in keyword):
-                code = keyword.upper()
-                name = api.get_stock_name_by_code(code, True) or keyword
-                is_overseas = True
-                
-        if not code:
-            config.console.print(f"[red]'{keyword}' 종목을 찾을 수 없습니다.[/red]")
-            return
-            
+        picked = stock_search.ask_stock(prefer_watchlist=True)
+        if not picked: return
+        code, name, is_overseas, _ = picked
+        name = name or api.get_stock_name_by_code(code, is_overseas) or code
+
         if not utils.validate_and_confirm_stock(code, name, is_overseas, "이 종목으로 AI 심층 진단을 진행하시겠습니까?"):
             return
     else:
@@ -1961,22 +1940,11 @@ def _run_tradingview_screener():
         config.console.print()
         ans = Prompt.ask("개별 종목 상세 분석을 진행하시겠습니까?", choices=["y", "n"], default="n")
         if ans.lower() == 'y':
-            target_code = Prompt.ask("분석할 종목의 티커/코드를 입력하세요").strip()
-            
-            found_code = None
-            found_name = None
-            for code, name in stock_map.items():
-                if code.upper() == target_code.upper():
-                    found_code = code
-                    found_name = name
-                    break
-                    
+            found_code, found_name = _ask_result_stock(stock_map)
             if found_code:
                 from modules import analysis
                 config.console.print(f"\n[bold green]>> {found_name}({found_code}) 개별 종목 심층 분석 실행[/bold green]")
                 analysis.diagnose_stock(target_code=found_code, target_name=found_name, target_is_overseas=(market == "america"))
-            else:
-                config.console.print(f"[red]입력한 종목('{target_code}')을 검색 결과에서 찾을 수 없습니다.[/red]")
                     
     except Exception as e:
         config.console.print(f"\n[red]TradingView 스크리너 실행 중 오류 발생: {e}[/red]")

@@ -19,6 +19,7 @@ from modules import account
 from core import indicators # [추가] ATR 계산을 위해 추가
 from modules import db_manager
 from modules import analysis
+from modules import stock_search
 from modules import auto_trade # [추가] 체결 감시자 호출용
 
 logger = logging.getLogger(__name__)
@@ -594,24 +595,11 @@ def send_order(order_type):
 
             if choice == '5':
                 utils.print_breadcrumb()
-                raw_input = Prompt.ask("종목코드(6자리/티커) 또는 종목명 [dim](이전: b, 메인: q)[/dim]")
-                config.console.print()
-                if not raw_input or raw_input.lower() in ['b', 'q']: return
-                
-                # 간단 검색 로직
-                if len(raw_input) == 6 and raw_input[0].isdigit() and raw_input.isalnum():
-                    stock_code = raw_input
-                    stock_name = api.get_stock_name_by_code(stock_code, False) or stock_code
-                    is_overseas = False
-                elif all(ord(c) < 128 for c in raw_input):
-                    stock_code = raw_input.upper()
-                    stock_name = api.get_stock_name_by_code(stock_code, True) or stock_code
-                    is_overseas = True
-                else:
-                    # 한글명 검색 등은 생략하거나 utils 활용 필요하나 여기선 코드로 유도
-                    config.console.print("[yellow]정확한 종목 코드를 입력해주세요.[/yellow]")
-                    return
-                    
+                picked = stock_search.ask_stock(prefer_watchlist=True)
+                if not picked: return
+                stock_code, stock_name, is_overseas, _ = picked
+                stock_name = stock_name or api.get_stock_name_by_code(stock_code, is_overseas) or stock_code
+
                 if not utils.validate_and_confirm_stock(stock_code, stock_name, is_overseas, "이 종목으로 매수를 진행하시겠습니까?"):
                     return False
             else:
