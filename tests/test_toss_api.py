@@ -1186,7 +1186,7 @@ def test_rate_limit_group_rps_and_cooldown():
     assert toss_api._group_rps("STOCK") == 5               # 실측 5
     assert toss_api._group_rps("MARKET_INFO") == 3         # 실측 3
     assert toss_api._group_rps("RANKING") == 5             # 실측 5
-    assert toss_api._group_rps("ORDER") == 10              # 미실측 — 종전 값 유지
+    assert toss_api._group_rps("ORDER") == 10              # 공식 한도 10
     assert toss_api._group_rps("AUTH") == 2  # 토큰 발급은 보수적 유지
     # 미정의 그룹은 기본값(config.TOSS_TX_PER_SECOND)
     import config as _cfg
@@ -1195,6 +1195,20 @@ def test_rate_limit_group_rps_and_cooldown():
     toss_api._group_cooldown.clear()
     toss_api._note_rate_limited("MARKET_DATA", 2)
     assert toss_api._group_cooldown["MARKET_DATA"] > time.time()
+
+
+def test_그룹별_속도는_공식_한도를_넘지_않는다():
+    """넘게 잡으면 429 뒤 그룹 전체가 1초 이상 멈춘다. 시간대별 한도가 있으면 낮은 쪽이 기준이다."""
+    # 토스 openapi-docs/overview.md 의 요청 한도 표 (2026-12-31 확인)
+    official = {
+        "AUTH": 5, "ACCOUNT": 1, "ASSET": 5, "TRANSACTION": 5, "STOCK": 5, "STOCK_TRADING_TREND": 10,
+        "MARKET_INFO": 3, "MARKET_DATA": 15, "MARKET_DATA_CHART": 20, "RANKING": 5,
+        "MARKET_INDICATOR": 10, "MARKET_INDICATOR_CHART": 5, "SECTOR": 5, "SECTOR_RANKING": 5,
+        "ORDER": 10, "ORDER_HISTORY": 5,
+        "ORDER_INFO": 3,   # 평소 6, 09:00~09:10 은 3
+    }
+    over = {g: (rps, official[g]) for g, rps in toss_api._GROUP_RPS.items() if rps > official[g]}
+    assert not over, f"공식 한도 초과(설정, 한도): {over}"
 
 
 def test_rate_limit_smooths_calls_within_window():

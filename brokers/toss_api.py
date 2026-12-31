@@ -42,7 +42,7 @@ _token_lock = threading.Lock()
 # 그룹 쿨다운(1초)을 유발해 오히려 실효 처리량을 떨어뜨린다.
 #   MARKET_DATA(/prices)=10, MARKET_DATA_CHART(/candles)=5, STOCK(/stocks)=5,
 #   MARKET_INFO(/exchange-rate)=3, RANKING(/rankings)=5
-# 주문·계좌 그룹은 안전상 미실측 — 종전 값 유지(429 시 쿨다운 로직이 방어).
+# 주문·계좌 그룹은 실측하지 않고 공식 한도 표(openapi-docs/overview.md, 2026-12-31 확인)에 맞춘다.
 _TOSS_MAX_RPS = 10
 _GROUP_RPS = {
     "AUTH": 2,
@@ -50,11 +50,11 @@ _GROUP_RPS = {
     "MARKET_DATA_CHART": 5,   # 실측 5 (종전 10 — 초과 설정이었음)
     "STOCK": 5,               # 실측 5 (종전 10 — 초과 설정이었음)
     "MARKET_INFO": 3,         # 실측 3 (종전 10 — 초과 설정이었음)
-    "ACCOUNT": _TOSS_MAX_RPS,
-    "ASSET": _TOSS_MAX_RPS,
-    "ORDER": _TOSS_MAX_RPS,
-    "ORDER_HISTORY": _TOSS_MAX_RPS,
-    "ORDER_INFO": _TOSS_MAX_RPS,
+    "ACCOUNT": 1,             # 공식 1 (종전 10 — 초과 설정이었음)
+    "ASSET": 5,               # 공식 5 (종전 10 — 초과 설정이었음)
+    "ORDER": _TOSS_MAX_RPS,   # 공식 10
+    "ORDER_HISTORY": 5,       # 공식 5 (종전 10 — 초과 설정이었음)
+    "ORDER_INFO": 3,          # 공식 6, 09:00~09:10 은 3 — 낮은 쪽으로 하루 종일 맞춘다 (종전 10)
     "RANKING": 5,             # 실측 5 (종전 10 — 초과 설정이었음)
     # 시장지표(1.2.4 신설) — 한도 미실측. 성격이 비슷한 MARKET_DATA/CHART보다 보수적으로 잡고,
     #  초과 시엔 429 그룹 쿨다운이 방어한다. (지수는 4종 이하 소량 호출이라 낮아도 무해)
