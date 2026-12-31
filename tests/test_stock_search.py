@@ -30,6 +30,7 @@ US = [
 def _clean(monkeypatch):
     monkeypatch.setattr(stock_search, "_CACHE", {})
     monkeypatch.setattr(context, "USER_ACTION_BREADCRUMB", ["관심 종목 관리"])
+    monkeypatch.setattr(watchlist.api, "get_stock_name_by_code", lambda code, is_overseas: code)   # 이름을 못 찾은 경우
 
 
 def _codes(found):
@@ -82,7 +83,7 @@ def test_미국_파일에서_주식과_ETF만_읽고_하루_한_번만_받는다
         first = stock_search.load("US")
         assert stock_search.load("US") is first
     assert get.call_count == 3          # 나스닥·뉴욕·아멕스 한 번씩
-    assert {(s.code, s.name, s.is_etf) for s in first} == {("NVDA", "엔비디아", False), ("QQQ", "INVESCO QQQ", True)}
+    assert {(s.code, s.name, s.is_etf) for s in first} == {("NVDA", "엔비디아", False), ("QQQ", "", True)}
 
 
 def test_미국은_한_시장이라도_못_받으면_실패이고_다음에_다시_받는다():
@@ -101,11 +102,19 @@ def test_국내는_한_시장이라도_비면_실패다():
 # --- 7-2 입력 ----------------------------------------------------------------
 def test_이름을_넣으면_번호로_고르고_그룹_기본값이_맞춰진다():
     result, out = _ask(["엔비디아", "1"])
-    assert result == ("NVDA", "엔비디아", True, "3")
+    assert result == ("NVDA", "NVIDIA CORP", True, "3")
     assert "검색 결과 3개" in out and "나스닥" in out
     assert _ask(["엔비디아", "2"])[0] == ("0000X0", "ACE 엔비디아밸류체인", False, "2")
     assert _ask(["엔비디아", "3"])[0][3] == "4"
     assert _ask(["에코프로", "1"])[0] == ("086520", "에코프로", False, "1")
+
+
+def test_해외_종목은_영문_이름으로_보여_주고_저장한다():
+    with patch.object(watchlist.api, "get_stock_name_by_code", return_value="NVIDIA Corporation"):
+        result, out = _ask(["엔비디아", "1"])
+    assert result[1] == "NVIDIA Corporation"            # 티커를 직접 넣었을 때와 같은 이름
+    assert "NVIDIA CORP" in out and "그래닛셰어즈" not in out
+    assert "ACE 엔비디아밸류체인" in out                    # 국내 종목은 한글 그대로
 
 
 def test_코드를_넣으면_목록_없이_바로_간다():
@@ -119,7 +128,7 @@ def test_코드를_넣으면_목록_없이_바로_간다():
 def test_국내_이름이면서_미국_티커면_목록에서_고른다():
     result, _ = _ask(["KT", "1"])
     assert result == ("030200", "KT", False, "1")
-    assert _ask(["KT", "2"])[0] == ("KT", "KT(ADR)", True, "3")
+    assert _ask(["KT", "2"])[0] == ("KT", "KT CORPORATION", True, "3")
 
 
 def test_숫자로_끝나는_이름은_코드로_읽지_않는다():

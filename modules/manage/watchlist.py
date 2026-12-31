@@ -527,7 +527,8 @@ def _ask_stock():
         for header in ("코드", "시장", "구분"):
             table.add_column(header, no_wrap=True)
         for i, s in enumerate(shown, 1):
-            table.add_row(str(i), escape(s.name), s.code, s.market, "ETF" if s.is_etf else "주식")
+            #  해외 종목은 한글로 찾아도 영문 이름으로 보여 준다(2026-12-31 운용자 지시).
+            table.add_row(str(i), escape(s.name_en if s.is_overseas else s.name), s.code, s.market, "ETF" if s.is_etf else "주식")
         config.console.print(table)
         if len(found) > len(shown):
             config.console.print(f"[dim]외 {len(found) - len(shown)}개 — 이름을 더 길게 입력하면 좁혀집니다[/dim]")
@@ -541,8 +542,13 @@ def _ask_stock():
             if not sel: break
             if sel.isdecimal() and 1 <= int(sel) <= len(shown):
                 s = shown[int(sel) - 1]
-                context.USER_ACTION_BREADCRUMB.append(f"[종목조회] {s.name} ({s.code})")
-                return s.code, s.name, s.is_overseas, str(1 + s.is_etf + 2 * s.is_overseas)
+                name = s.name
+                if s.is_overseas:
+                    #  티커를 직접 넣었을 때와 같은 이름(NVIDIA Corporation). 못 찾으면 코드가 그대로 온다 → 파일의 영문명.
+                    name = api.get_stock_name_by_code(s.code, True)
+                    if not name or name == s.code: name = s.name_en
+                context.USER_ACTION_BREADCRUMB.append(f"[종목조회] {name} ({s.code})")
+                return s.code, name, s.is_overseas, str(1 + s.is_etf + 2 * s.is_overseas)
             config.console.print("[red]올바른 번호를 입력해주세요.[/red]\n")
 
 

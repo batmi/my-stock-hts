@@ -50,7 +50,7 @@ def _load_us():
             text = z.read(z.namelist()[0]).decode("cp949", "replace")
         #  탭 구분: [4] 티커, [6] 한글명, [7] 영문명, [8] 종류(2=주식, 3=ETF 등 상장지수상품)
         rows = [line.split("\t") for line in text.splitlines()]
-        found = [Stock(r[4].strip(), r[6].strip() or r[7].strip(), r[7].strip(), label, r[8] == "3", True, 0)
+        found = [Stock(r[4].strip(), r[6].strip(), r[7].strip() or r[4].strip(), label, r[8] == "3", True, 0)
                  for r in rows if len(r) > 8 and r[8] in ("2", "3")]
         if not found:
             raise RuntimeError(f"{market} 마스터에 종목이 없음")
@@ -90,5 +90,5 @@ def search(keyword, stocks):
         name, name_en, code = _norm(s.name), _norm(s.name_en), s.code.lower()
         if key in name or key in name_en or key == code:
             starts = name.startswith(key) or name_en.startswith(key)
-            hits.append(((key not in (name, code), s.is_etf, not starts, -s.marcap, s.name), s))
+            hits.append(((key not in (name, code), s.is_etf, not starts, -s.marcap, s.name_en or s.name), s))
     return [s for _, s in sorted(hits, key=lambda h: h[0])]
