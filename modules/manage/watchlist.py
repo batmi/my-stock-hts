@@ -1176,8 +1176,8 @@ def manage_stock_menu():
         # [이동] 배당/공시/수급/재무 메뉴는 메인메뉴 6(종목발굴·재무분석)의 5~8번으로 이전됨
         menu_items = [
             ("1", "관심 종목 전체 조회", "View Watchlist"),
-            ("2", "관심 종목 검색 추가", "Add Stock"),
-            ("3", "관심 종목 삭제", "Delete Stock"),
+            ("2", "관심 종목 검색 추가", "Search Add Stock"),
+            ("3", "관심 종목 선택 삭제", "Delete Stock"),
             ("4", "관심 종목 후보 탐색", "Discover Candidates"),
             ("5", "관심 종목 정보 변경", "Modify Stock Info"),
             ("6", "관심 종목 메모 관리", "Manage Memo")
