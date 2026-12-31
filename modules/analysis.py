@@ -1797,8 +1797,10 @@ def _load_analysis_result(market_type):
     else:
         return _load_analysis_result_logic(market_type)
 
-def _get_master_stock_list(market_type):
-    """(내부함수) 마스터 파일 다운로드 및 파싱하여 종목 리스트 반환"""
+def _get_master_stock_list(market_type, announce_cached=True):
+    """(내부함수) 마스터 파일 다운로드 및 파싱하여 종목 리스트 반환
+
+    announce_cached=False 면 오늘 받은 파일을 다시 쓸 때의 안내 줄을 찍지 않는다."""
     base_dir = getattr(config, 'DATA_DIR', 'data')
     if not os.path.exists(base_dir):
         os.makedirs(base_dir)
@@ -1826,7 +1828,8 @@ def _get_master_stock_list(market_type):
             file_time = datetime.fromtimestamp(os.path.getmtime(zip_path))
             if file_time.date() == datetime.now().date():
                 need_download = False
-                config.console.print(f"[dim]{market_type} 마스터 파일이 최신입니다. (기존 파일 사용)[/dim]")
+                if announce_cached:
+                    config.console.print(f"[dim]{market_type} 마스터 파일이 최신입니다. (기존 파일 사용)[/dim]")
 
         if need_download:
             with Progress(

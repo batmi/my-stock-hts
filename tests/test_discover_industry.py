@@ -1,4 +1,4 @@
-"""관심 종목 탐색(7-4) — 상장목록은 KRX Open API, 업종은 DART(modules/industry.py).
+"""관심 종목 후보 탐색(7-4) — 상장목록은 KRX Open API, 업종은 DART(modules/industry.py).
 
 [왜 · 2026-10-07] 업종 원천이던 KIND 상장법인목록(FDR 캐시 KRX-DESC)이 2026-09-17 에서 멈췄다.
  업종을 모르는 종목이 방어주·지주회사 규칙을 조용히 통과하지 않게 '업종 미상'과 그 수를 밝히고,

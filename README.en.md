@@ -42,7 +42,7 @@ Quotes, orders, analysis, and automated trading all run in the terminal. Each me
 | `[4]` | Backtesting | Single stock / **N-slot watchlist portfolio** / **Monte Carlo** (±1% price noise that persists for days, slippage variance, fill misses, 1,000 runs → mean, VaR 95%, stdev) / **Walk-Forward** validation. Optimization over buy score, RSI cap, stop width, pyramiding depth, and scoring weights runs alongside. |
 | `[5]` | System Trading | Start/stop/status/report/log for the auto-trader, **per-symbol trading rules**, and **restricted symbols**. |
 | `[6]` | Discovery & Financials | Naver theme ranking, **TradingView screener** (9 presets: top movers, gap-up, breakout, pullback, volume momentum, oversold rebound, value turnaround, high dividend, trend reversal — KR/US), AI theme analysis, AI stock diagnosis, investment calendar, disclosure monitoring, supply/overhang signals, financial snapshot, **investor net-buy and sector rankings** (bars of market-wide foreign / institutional / retail net buying for KOSPI and KOSDAQ, top net buys and sells by each investor type, top sectors by change and their constituents. Toss mode uses Toss rankings and Toss sectors; KIS mode uses intraday broker estimates for foreign / institutional flows, a settled ranking built from the confirmed flows of the top-turnover and estimate-listed stocks (before 18:00, when it ranks the previous session's confirmed flows, that session's KRX top-turnover stocks are added as candidates), and KRX industry indices. Only the latest business day is available, so they are shown on screen and never feed trading decisions). |
-| `[7]` | Watchlist | Add/remove/view/edit/memo for domestic & US stocks and ETFs, plus **candidate discovery** (rule-based screening with multi-select add). |
+| `[7]` | Watchlist | Add/remove/view/edit/memo for domestic & US stocks and ETFs. `[2] Add Stock` also finds domestic and US symbols by name (Korean or English) and lets you pick one by number. Includes **candidate discovery** (rule-based screening with multi-select add). |
 | `[8]` | Order Management | Buy, sell, modify, cancel, and **9 types of reserved orders**. |
 | `[9]` | Assets | Asset summary, holdings, trade history (Excel export), trade evaluation, **position analysis** (direct entry handles unlisted assets — enter ticker `KRXGOLD` to register spot-gold holdings in grams and see ATR stop / trailing levels), **paper account management**. |
 
@@ -537,6 +537,7 @@ my-stock-hts/
 │   ├── market.py           # [1] Market indices
 │   ├── analysis.py         # [2] Quotes and technical analysis
 │   ├── signal_history.py   #     [2]-6 Signal history (daily state, streak and reasons for watchlist symbols)
+│   ├── stock_search.py     #     [7]-2 Find a symbol by name (KIS public master files, domestic and US)
 │   ├── judgment.py         #     Decision core (scoring, stock state, index regime, 52-week position) — re-exported by analysis
 │   ├── score_model.py      #     Structured score results (item IDs, status, contributions, boundary probes)
 │   ├── exit_rules.py       #     Shared exit-decision layer (live and backtest use one priority chain)

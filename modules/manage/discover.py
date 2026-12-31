@@ -1,5 +1,5 @@
 # modules/manage/discover.py
-"""[7-5] 관심 종목 탐색 (Discover Candidates).
+"""[7-4] 관심 종목 후보 탐색 (Discover Candidates).
 
 [왜 이 기능이 있는가] 2026-08-16 감사에서 **관심종목 수가 지금까지 측정한 어떤 다이얼보다
  큰 레버**로 나왔다. 슬롯(4)은 그대로 두고 후보 풀만 넓혔을 때, 생존 편향을 보정한 10년
@@ -64,7 +64,7 @@ def _defensive_label(industry):
 def _print_rules(target, pool, exclude_holding):
     """배제 규칙 상세 설명 — 무엇을 왜 거르는지를 화면에 남긴다."""
     console = config.console
-    console.print("\n[bold cyan]🔎 관심 종목 탐색 (Discover Candidates)[/bold cyan]\n")
+    console.print("\n[bold cyan]🔎 관심 종목 후보 탐색 (Discover Candidates)[/bold cyan]\n")
     console.print("[bold]■ 배제 규칙[/bold]")
     rules = Table(box=box.SIMPLE, padding=(0, 2), border_style="dim", header_style="dim")
     rules.add_column("규칙", style="cyan", no_wrap=True)
@@ -452,7 +452,7 @@ def _commit_additions(chosen, console=None):
     saved = config.session.save_stock_config(config.session.stock_data)
     config.session.load_stock_config()
     if not saved:
-        logger.error(f"관심 종목 탐색 결과({added}종목) 저장 실패 — 추가되지 않았습니다")
+        logger.error(f"관심 종목 후보 탐색 결과({added}종목) 저장 실패 — 추가되지 않았습니다")
         console.print(f"\n[bold red]{added}종목을 저장하지 못했습니다 — 관심종목은 그대로입니다.[/bold red]")
         return None
     #  실제로 새로 넣은 종목 수를 돌려준다. 0(고른 것이 전부 이미 있었다)과
@@ -461,9 +461,9 @@ def _commit_additions(chosen, console=None):
 
 
 def discover_candidates():
-    """[7-5] 규칙 기반 관심 종목 탐색 → 번호 다중 선택 → 자동 추가."""
+    """[7-4] 규칙 기반 관심 종목 후보 탐색 → 번호 다중 선택 → 자동 추가."""
     if config.SCREEN_DEBUG_LEVEL in ["TRACE", "DEBUG"]:
-        config.console.print("[dim cyan][TRACE] 관심 종목 탐색 메뉴 진입[/dim cyan]")
+        config.console.print("[dim cyan][TRACE] 관심 종목 후보 탐색 메뉴 진입[/dim cyan]")
 
     console = config.console
     cur = len(config.session.stock_data.get("stocks_kr", []))
@@ -589,7 +589,7 @@ def discover_candidates():
         return False
 
     total = len(config.session.stock_data.get("stocks_kr", []))
-    logger.info(f"관심 종목 탐색으로 {added}종목 추가 (총 {total}종목)")
+    logger.info(f"관심 종목 후보 탐색으로 {added}종목 추가 (총 {total}종목)")
     if added == 0:
         console.print(f"\n[yellow]고른 종목이 모두 이미 관심종목에 있습니다. "
                       f"국내 주식 관심종목 {total}개.[/yellow]")

@@ -394,7 +394,7 @@ def _delete_group(groups):
 def _ask_position(items, n_new):
     """그룹에 새 종목 n_new 개를 넣을 자리(0 부터). Enter 는 맨 끝, 취소(b·q)면 None.
 
-    관심 종목 추가(7-2)와 같은 방식이다. 범위 밖·숫자 아닌 입력은 다시 묻는다.
+    관심 종목 검색 추가(7-2)와 같은 방식이다. 범위 밖·숫자 아닌 입력은 다시 묻는다.
     """
     config.console.print(f"[bold]그룹 종목 {len(items)}개[/bold]")
     for i, it in enumerate(items, 1):
