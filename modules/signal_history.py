@@ -20,6 +20,7 @@ import concurrent.futures
 import logging
 from datetime import datetime, timedelta
 
+import pandas as pd
 from rich import box
 from rich.prompt import Prompt
 from rich.table import Table
@@ -78,15 +79,44 @@ def _us_frames(codes):
     for code in codes:
         if code not in raw.columns.get_level_values(0):
             continue
-        df = raw[code].dropna(subset=['Close'])
-        if df.empty:
-            continue
-        df = df.rename(columns=str.lower)
+        df = raw[code].rename(columns=str.lower)
         df.insert(0, 'date', df.index.strftime('%Y%m%d'))
         if api.us_session_phase() in ('pre', 'day'):        # 아직 열리지 않은 정규장의 봉은 종가가 없다
             df = df[df['date'] < utils.market_today(True)]
-        out[code] = df.tail(_BARS).reset_index(drop=True)
-    return out
+        out[code] = df.reset_index(drop=True)
+    _fill_blank_close(out)
+    out = {code: df.dropna(subset=['close']).tail(_BARS).reset_index(drop=True) for code, df in out.items()}
+    return {code: df for code, df in out.items() if not df.empty}
+
+
+def _fill_blank_close(frames):
+    """마지막 봉에 거래량만 있고 종가가 빈 종목을 야후 종목 정보의 정규장 가격으로 채운다. 못 받으면 빈 채로 둔다.
+
+    야후는 장 마감 뒤 몇 시간 동안 그날 종가를 비워 준다(2026-12-31 10:07 KST 에 비어 있었고 17:19 에는 차 있었다).
+    """
+    try:
+        for code, df in frames.items():
+            if df.empty or not df['volume'].iloc[-1] > 0 or pd.notna(df['close'].iloc[-1]):
+                continue
+            bars, meta = api.yf_ticker_call(
+                code, lambda t: (t.history(period="5d", auto_adjust=False), t.history_metadata))
+            price, sold = meta.get('regularMarketPrice'), meta.get('regularMarketTime')
+            if bars.empty or not price or not sold:
+                continue
+            sold_day = pd.Timestamp(sold, unit='s', tz='America/New_York').strftime('%Y%m%d')
+            bar = [*bars[['Open', 'High', 'Low']].iloc[-1], price]
+            if df['date'].iloc[-1] == sold_day == bars.index[-1].strftime('%Y%m%d') and not pd.isna(bar).any():
+                df.loc[df.index[-1], ['open', 'high', 'low', 'close']] = bar
+    except Exception as e:      # noqa: BLE001 - 요청 제한이면 남은 종목도 실패한다. 빠진 날은 _print_groups 가 말한다
+        logger.warning(f"[신호 흐름] 미국 종가 보충 실패: {e}")
+
+
+def _us_last_open_day():
+    """미국 정규장이 마지막으로 열린 날(YYYYMMDD). 정규장 중이면 오늘이다."""
+    et = api.now_us_eastern()
+    if et.strftime('%H%M') < "0930":
+        et -= timedelta(days=1)
+    return api.last_trading_day(et, 'US')
 
 
 def daily_states(df, thresholds=None):
@@ -289,6 +319,12 @@ def _print_groups(result):
     failed = [r["name"] for r, _ in numbered if not r["days"]]
     if failed:
         config.console.print(f"[red]조회 실패 {len(failed)}종목: {', '.join(failed)}[/red]")
+    if any(is_us for _, is_us in numbered):
+        day = _us_last_open_day()
+        late = [r["code"] for r, is_us in numbered if is_us and r["days"] and r["days"][-1]["date"] < day]
+        if late:
+            config.console.print(f"[yellow]미국 {_md(day)} 종가를 받지 못해 그 전 거래일까지만 계산한 {len(late)}종목: "
+                                 f"{', '.join(late)}[/yellow]")
     no_flow = [r["name"] for r, _ in numbered if r["no_flow"]]
     if no_flow:
         config.console.print(f"[yellow]수급을 받지 못해 수급 가점 없이 계산한 {len(no_flow)}종목: "

@@ -116,6 +116,76 @@ def test_us_bar_of_an_unopened_session_is_dropped(phase, today, last):
     assert out["AAPL"]['date'].iloc[-1] == last
 
 
+def _yahoo_blank_close():
+    """마감 뒤 몇 시간 동안의 야후 일봉 — 마지막 날은 거래량만 있고 가격이 비어 있다(2026-12-31 10:05 KST 실측)."""
+    b = _bars(80, last="20261230")
+    one = b.drop(columns='date').rename(columns=str.title).set_index(pd.to_datetime(b['date']))
+    one.loc[one.index[-1], ['Open', 'High', 'Low', 'Close']] = np.nan
+    return pd.concat({"AAPL": one}, axis=1)
+
+
+class _Ticker:
+    def __init__(self, day="2026-12-30", low=338.12, price=339.98, sold="2026-12-30 16:00"):
+        self.bar = pd.DataFrame({'Open': [342.28], 'High': [343.18], 'Low': [low], 'Close': [np.nan]},
+                                index=pd.DatetimeIndex([day], tz='America/New_York'))
+        self.history_metadata = {'regularMarketPrice': price,
+                                 'regularMarketTime': int(pd.Timestamp(sold, tz='America/New_York').timestamp())}
+
+    def history(self, **kw):
+        assert kw['auto_adjust'] is False            # 수정주가로 받으면 시가·고가·저가까지 빈다
+        return self.bar
+
+
+@pytest.mark.parametrize("ticker, last", [
+    (_Ticker(), "20261230"),
+    (_Ticker(price=None), "20261229"),
+    (_Ticker(sold="2026-12-29 16:00"), "20261229"),      # 전날 가격을 그날 종가로 쓰지 않는다
+    (_Ticker(day="2026-12-29"), "20261229"),
+    (_Ticker(low=np.nan), "20261229"),
+    (None, "20261229"),                                  # 조회 자체가 실패
+])
+def test_us_blank_close_is_filled_with_the_regular_price(ticker, last):
+    def call(code, fn):
+        if ticker is None:
+            raise RuntimeError("Too Many Requests")
+        return fn(ticker)
+    with patch('api.fetch_yfinance_data', return_value=_yahoo_blank_close()), \
+            patch('api.us_session_phase', return_value='day'), patch('api.yf_ticker_call', side_effect=call), \
+            patch.object(sh.utils, 'market_today', return_value='20261231'):
+        df = sh._us_frames(["AAPL"])["AAPL"]
+    assert df['date'].iloc[-1] == last and not df['close'].isna().any()
+    if last == "20261230":
+        assert df[['open', 'high', 'low', 'close']].iloc[-1].tolist() == [342.28, 343.18, 338.12, 339.98]
+
+
+def test_us_blank_rows_do_not_shorten_the_bars():
+    """다른 종목에만 있는 날의 빈 줄은 250봉에 세지 않는다 — 봉 수가 다르면 지수이동평균이 달라진다."""
+    b = _bars(300)
+    one = b.drop(columns='date').rename(columns=str.title).set_index(pd.to_datetime(b['date']))
+    one.iloc[-5] = np.nan
+    with patch('api.fetch_yfinance_data', return_value=pd.concat({"AAPL": one}, axis=1)), \
+            patch('api.us_session_phase', return_value='after'):
+        assert len(sh._us_frames(["AAPL"])["AAPL"]) == sh._BARS
+
+
+@pytest.mark.parametrize("et, expected", [
+    ((2026, 12, 30, 9, 29), "20261229"), ((2026, 12, 30, 9, 30), "20261230"), ((2026, 12, 30, 20, 5), "20261230"),
+    ((2026, 12, 28, 3, 0), "20261224"), ((2027, 1, 1, 12, 0), "20261231")])       # 주말·성탄절 · 새해 첫날
+def test_us_last_open_day(et, expected):
+    with patch('api.now_us_eastern', return_value=datetime(*et)):
+        assert sh._us_last_open_day() == expected
+
+
+def test_missing_us_day_is_told(monkeypatch, screen):
+    """마지막 정규장 날의 봉이 없으면 하루 전 상태임을 표 아래에 말한다."""
+    monkeypatch.setattr(sh, '_us_last_open_day', lambda: "20261230")
+    monkeypatch.setattr(sh, '_basis', lambda last, is_us: "확정")
+    rows = [{"name": c, "code": c, "color": "red", "marks": "", "no_flow": False, "days": [_day(d, "매수")]}
+            for c, d in (("AAPL", "20261229"), ("NVDA", "20261230"))]
+    sh._print_groups([("미국 주식", True, rows)])
+    assert "미국 12-30 종가를 받지 못해 그 전 거래일까지만 계산한 1종목: AAPL" in screen.export_text()
+
+
 @pytest.mark.parametrize("now, phase, toss, expected", [
     ((2026, 12, 29, 10, 0), 'krx', False, "장중"),
     ((2026, 12, 29, 15, 45), 'nxt_after', False, "잠정"),
