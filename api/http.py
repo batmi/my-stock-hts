@@ -548,9 +548,9 @@ class ThrottledSession(requests.Session):
                 # [보안] 화면 출력도 마스킹한다. 파일 로그만 가리면 SSH·화면 공유로 샌다.
                 config.console.print(f"[dim cyan][TRACE] REQ ({server_type}) TPS:{current_tps:.1f} | {method} {config.mask_sensitive(url)}[/dim cyan]")
                 if config.SCREEN_DEBUG_LEVEL == "DEBUG":
-                    if kwargs.get('params'): config.console.print(f"[dim cyan]  > Params: {kwargs['params']}[/dim cyan]")
-                    if kwargs.get('data'): config.console.print(f"[dim cyan]  > Body Data: {kwargs['data']}[/dim cyan]")
-                    if kwargs.get('json'): config.console.print(f"[dim cyan]  > JSON Data: {kwargs['json']}[/dim cyan]")
+                    if kwargs.get('params'): config.console.print(f"[dim cyan]  > Params: {config.mask_sensitive(str(kwargs['params']))}[/dim cyan]")
+                    if kwargs.get('data'): config.console.print(f"[dim cyan]  > Body Data: {config.mask_sensitive(str(kwargs['data']))}[/dim cyan]")
+                    if kwargs.get('json'): config.console.print(f"[dim cyan]  > JSON Data: {config.mask_sensitive(str(kwargs['json']))}[/dim cyan]")
 
             try:
                 if 'timeout' not in kwargs:
@@ -577,7 +577,7 @@ class ThrottledSession(requests.Session):
                     config.console.print(f"[dim magenta][TRACE] RES ({server_type}) Status:{response.status_code} RT_CD:{rt_cd} MSG_CD:{msg_cd} ({desc}) | {config.mask_sensitive(url_tail)}[/dim magenta]")
                     
                     if config.SCREEN_DEBUG_LEVEL == "DEBUG" and res_data:
-                        config.console.print(f"[dim magenta]  > Response Data: {json.dumps(res_data, ensure_ascii=False, indent=2)}[/dim magenta]")
+                        config.console.print(f"[dim magenta]  > Response Data: {config.mask_sensitive(json.dumps(res_data, ensure_ascii=False, indent=2))}[/dim magenta]")
 
                 # [수정] 통합 재시도 로직 (모든 에러 상황 처리)
                 should_retry = False

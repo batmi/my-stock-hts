@@ -351,8 +351,10 @@ def sync_today_trades():
                             except Exception as _ie:
                                 #  이 건만 건너뛰되 계좌를 실패로 표시한다 — 아래 경고가
                                 #  "이 계좌의 오늘 체결이 빠져 있을 수 있다"고 밝힌다.
-                                if f"{cano}-{acnt}" not in failed_accounts:
-                                    failed_accounts.append(f"{cano}-{acnt}")
+                                from core.session import _mask_account
+                                masked_acc = f"{_mask_account(cano)}-{acnt}"
+                                if masked_acc not in failed_accounts:
+                                    failed_accounts.append(masked_acc)
                                 logger.warning(
                                     f"[Account] 체결 {item.get('odno')} "
                                     f"({item.get('prdt_name') or item.get('ovrs_item_name')}) "
@@ -367,8 +369,9 @@ def sync_today_trades():
                     #   손절 기준이 붙을 자리를 잃는다(체결 기록이 그 모든 것의 근거다).
                     #   2026-09-03 에 DB 조회 실패 20곳을 드러냈는데 이 바깥 except 가 남아
                     #   있었다. 계좌별로 한 줄은 반드시 남긴다.
-                    failed_accounts.append(f"{cano}-{acnt}")
-                    logger.warning(f"[Account] 당일 체결 동기화 실패({cano}-{acnt}): "
+                    from core.session import _mask_account
+                    failed_accounts.append(f"{_mask_account(cano)}-{acnt}")
+                    logger.warning(f"[Account] 당일 체결 동기화 실패({_mask_account(cano)}-{acnt}): "
                                    f"{type(e).__name__}: {e}", exc_info=True)
                 progress.advance(task)
         finally:

@@ -1,5 +1,6 @@
 import glob
 import html
+import ipaddress
 import logging
 import os
 import re
@@ -7,6 +8,7 @@ import threading
 import time
 from datetime import datetime
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote, urlsplit
 
 import config
 
@@ -44,6 +46,52 @@ _restarts = 0              # 예기치 않은 종료 뒤 되살린 횟수(세션
 MAX_SERVER_RESTARTS = 5
 
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "font-src 'self' https://fonts.gstatic.com; "
+    "script-src 'self' 'unsafe-inline'; "
+    "connect-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "frame-ancestors 'none'"
+)
+
+
+def _is_loopback_ip(addr):
+    if not addr:
+        return False
+    s = str(addr).strip().strip("[]").split("%", 1)[0]
+    if s.lower() == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(s)
+    except ValueError:
+        return False
+    if ip.is_loopback:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        return ip.ipv4_mapped.is_loopback
+    return False
+
+
+def _parse_host_header(host_header):
+    if not host_header:
+        return None
+    raw = host_header.strip()
+    if not raw or any(ch in raw for ch in ("/", "\\", "@", " ", "\t", "\r", "\n")):
+        return None
+    try:
+        parsed = urlsplit(f"//{raw}")
+        if not parsed.hostname:
+            return None
+        return parsed.hostname.lower(), parsed.port
+    except ValueError:
+        return None
+
+
 class ChartRequestHandler(SimpleHTTPRequestHandler):
     # 브라우저가 연결(Keep-Alive)만 맺어두고 요청을 보내지 않을 때 소켓을 회수한다.
     timeout = 5
@@ -52,18 +100,75 @@ class ChartRequestHandler(SimpleHTTPRequestHandler):
         kwargs.setdefault('directory', config.CHART_DIR)
         super().__init__(*args, **kwargs)
 
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", _CSP_HEADER)
+        super().end_headers()
+
     def log_message(self, fmt, *args):
         # 기본 구현은 stderr 로 직접 찍어 rich 화면을 깨뜨린다. 로거로 돌린다.
         logger.debug("[webchart] " + (fmt % args))
+
+    def _validate_delete_request(self):
+        """CSRF/DNS rebinding 방지: 로컬 바인딩 시 루프백·Host·Origin·Sec-Fetch-Site 를 검증한다."""
+        server_addr = getattr(self.server, "server_address", None)
+        bound_host = str(server_addr[0]) if server_addr else ""
+        bound_local = _is_loopback_ip(bound_host)
+        client_ip = self.client_address[0] if self.client_address else ""
+
+        if bound_local and not _is_loopback_ip(client_ip):
+            return False, "forbidden client"
+
+        host_header = self.headers.get("Host")
+        host_info = _parse_host_header(host_header) if host_header else None
+        if host_header is not None and host_info is None:
+            return False, "invalid host"
+        if bound_local:
+            if host_info is None or host_info[0] not in _LOOPBACK_HOSTS:
+                return False, "untrusted host"
+        elif bound_host and bound_host not in ("0.0.0.0", "::"):
+            if host_info is None or host_info[0] != bound_host.lower():
+                return False, "untrusted host"
+
+        sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+            return False, "cross-site request"
+
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            origin_raw = origin.strip()
+            if not origin_raw or origin_raw.lower() == "null":
+                return False, "untrusted origin"
+            parsed_origin = urlsplit(origin_raw)
+            scheme = parsed_origin.scheme.lower()
+            try:
+                origin_port = parsed_origin.port
+            except ValueError:
+                return False, "untrusted origin"
+            if scheme not in ("http", "https") or not parsed_origin.hostname or host_info is None:
+                return False, "untrusted origin"
+            default_port = 443 if scheme == "https" else 80
+            orig_eff = origin_port if origin_port is not None else default_port
+            host_eff = host_info[1] if host_info[1] is not None else default_port
+            if parsed_origin.hostname.lower() != host_info[0] or orig_eff != host_eff:
+                return False, "untrusted origin"
+
+        return True, "ok"
 
     def do_DELETE(self):
         """갤러리 카드의 ✕ — chart/ 바로 아래 *.png 하나를 지운다(썸네일 포함) 뒤 인덱스를 다시 만든다.
 
         경로는 **파일명 하나**만 받는다(디렉터리 구분자·상위 참조·다른 확장자는 404). 실제로 지우기
-        전에 realpath 가 chart/ 안인지 다시 확인한다 — 파일명 검사와 경로 검사 둘 다 통과해야 한다.
+        전에 심볼릭 링크를 거부하고 realpath 가 chart/ 안인지 다시 확인한다.
         """
-        if not getattr(config, 'WEBCHART_ALLOW_DELETE', True):
+        if not getattr(config, 'WEBCHART_ALLOW_DELETE', False):
             self.send_error(403, "delete disabled")
+            return
+        trusted, reason = self._validate_delete_request()
+        if not trusted:
+            self.send_error(403, reason)
             return
         name = _delete_target_name(self.path)
         if name is None:
@@ -86,7 +191,6 @@ class ChartRequestHandler(SimpleHTTPRequestHandler):
 
     def _send_icon(self, head_only):
         """파비콘 경로면 응답하고 True. 아니면 False(일반 파일 서빙으로 넘긴다)."""
-        from urllib.parse import urlsplit
         route = _ICON_ROUTES.get(urlsplit(self.path).path)
         if route is None:
             return False
@@ -220,7 +324,6 @@ _ICON_ROUTES = {
 
 def _delete_target_name(raw_path):
     """'/<name>.png' → 'name.png'. 규약 밖이면 None. URL 인코딩을 풀고 파일명 하나만 남긴다."""
-    from urllib.parse import unquote, urlsplit
     name = unquote(urlsplit(raw_path).path.lstrip("/"))
     if not name or name != os.path.basename(name) or "/" in name or "\\" in name:
         return None
@@ -232,12 +335,22 @@ def _delete_target_name(raw_path):
 def delete_chart_file(chart_dir, name):
     """chart_dir 바로 아래의 name(.png) 과 그 썸네일을 지우고 index.html 을 다시 만든다.
 
-    (성공, 메시지). 원본이 없으면 (False, 'not found'). 썸네일 삭제 실패는 성공을 막지 않는다
-    (다음 인덱스 생성이 고아 썸네일을 걷어낸다).
+    (성공, 메시지). 원본이 없거나 심볼릭 링크면 (False, 'not found'). 썸네일 삭제 실패는 성공을 막지
+    않는다(다음 인덱스 생성이 고아 썸네일을 걷어낸다).
     """
+    if not name or name != os.path.basename(name) or "/" in name or "\\" in name:
+        return False, "not found"
+    if name in (".", "..") or not name.lower().endswith(".png"):
+        return False, "not found"
     root = os.path.realpath(chart_dir)
-    target = os.path.realpath(os.path.join(root, name))
-    if os.path.dirname(target) != root:
+    candidate = os.path.join(root, name)
+    if os.path.islink(candidate):
+        return False, "not found"
+    target = os.path.realpath(candidate)
+    try:
+        if os.path.commonpath([root, target]) != root or os.path.dirname(target) != root:
+            return False, "not found"
+    except ValueError:
         return False, "not found"
     try:
         os.remove(target)
@@ -246,10 +359,17 @@ def delete_chart_file(chart_dir, name):
     except OSError as e:
         logger.warning(f"[webchart] 차트 삭제 실패({name}): {e}")
         return False, "remove failed"
-    try:
-        os.remove(thumbnail_path(target))
-    except OSError:
-        pass
+    thumb_dir = os.path.join(root, THUMB_DIRNAME)
+    thumb_candidate = os.path.join(thumb_dir, name)
+    if not os.path.islink(thumb_dir) and not os.path.islink(thumb_candidate):
+        thumb_root = os.path.realpath(thumb_dir)
+        thumb_target = os.path.realpath(thumb_candidate)
+        try:
+            if (os.path.commonpath([thumb_root, thumb_target]) == thumb_root
+                    and os.path.dirname(thumb_target) == thumb_root):
+                os.remove(thumb_target)
+        except (OSError, ValueError):
+            pass
     logger.info(f"[webchart] 갤러리에서 차트 삭제: {name}")
     try:
         update_chart_index(root)
@@ -560,16 +680,25 @@ def _thumb_src(chart_dir, filename, mtime):
 def _purge_orphan_thumbs(chart_dir, live_names):
     """원본이 사라진 썸네일을 지운다. 실패해도 인덱스 생성은 계속한다."""
     thumb_dir = os.path.join(chart_dir, THUMB_DIRNAME)
+    if os.path.islink(thumb_dir):
+        return
     try:
         names = os.listdir(thumb_dir)
     except OSError:
         return
+    thumb_root = os.path.realpath(thumb_dir)
     for name in names:
         if name in live_names:
             continue
+        candidate = os.path.join(thumb_dir, name)
+        if os.path.islink(candidate):
+            continue
+        target = os.path.realpath(candidate)
         try:
-            os.remove(os.path.join(thumb_dir, name))
-        except OSError as e:
+            if os.path.commonpath([thumb_root, target]) != thumb_root or os.path.dirname(target) != thumb_root:
+                continue
+            os.remove(target)
+        except (OSError, ValueError) as e:
             logger.debug(f"[webchart] 고아 썸네일 삭제 실패({name}): {e}")
 
 
@@ -901,10 +1030,24 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             location.reload();
         }
         let _confirmResolve = null;
-        function askConfirm(html, yesLabel) {
+        function askConfirm(parts, yesLabel) {
             return new Promise((resolve) => {
                 _confirmResolve = resolve;
-                document.getElementById('confirm-msg').innerHTML = html;
+                const msg = document.getElementById('confirm-msg');
+                msg.textContent = '';
+                if (Array.isArray(parts)) {
+                    for (const part of parts) {
+                        if (part && typeof part === 'object' && 'bold' in part) {
+                            const b = document.createElement('b');
+                            b.textContent = String(part.bold);
+                            msg.appendChild(b);
+                        } else {
+                            msg.appendChild(document.createTextNode(String(part)));
+                        }
+                    }
+                } else {
+                    msg.textContent = String(parts);
+                }
                 const yes = document.getElementById('confirm-yes');
                 const no = document.getElementById('confirm-no');
                 yes.textContent = yesLabel || '삭제';
@@ -919,22 +1062,22 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const r = _confirmResolve; _confirmResolve = null;
             if (r) r(answer);
         }
-        function escapeHtml(t) {
-            return String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-        }
         async function deleteCard(event, btn) {
             event.stopPropagation();
             const card = btn.closest('.card[data-key]');
             if (!card) return;
             const key = card.dataset.key;
             const title = (card.querySelector('.card-title')?.innerText || key).replace(/\\s+/g, ' ').trim();
-            const ok = await askConfirm(`<b>${escapeHtml(title)}</b> 차트를 서버에서 삭제합니다.\n다시 그리면 다시 생깁니다.`, '삭제');
+            const ok = await askConfirm([
+                { bold: title },
+                ' 차트를 서버에서 삭제합니다.\n다시 그리면 다시 생깁니다.',
+            ], '삭제');
             if (!ok) return;
             try {
                 const res = await fetch('/' + encodeURIComponent(key), { method: 'DELETE' });
                 if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
             } catch (e) {
-                await askConfirm('삭제하지 못했습니다: ' + escapeHtml(e.message), '확인');
+                await askConfirm('삭제하지 못했습니다: ' + e.message, '확인');
                 return;
             }
             card.remove();
@@ -942,10 +1085,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             if (saved.length) saveOrder(saved.filter(k => k !== key));
             if (!document.querySelector('#gallery .card[data-key]')) location.reload();
         }
-        function cardClick(src) {
+        document.getElementById('gallery').addEventListener('click', (e) => {
+            if (e.target.closest('.del')) return;
+            const card = e.target.closest('.card[data-src]');
+            if (!card) return;
             if (suppressClick) { suppressClick = false; return; }
-            openLightbox(src);
-        }
+            openLightbox(card.dataset.src);
+        });
         (function installDnD() {
             const gallery = document.getElementById('gallery');
             let dragged = null;
@@ -1088,8 +1234,8 @@ def update_chart_index(chart_dir):
                      f"?v={int(mtime)}")
 
         cards_html += f'''
-        <div class="card" data-key="{html.escape(filename, quote=True)}" draggable="true"
-             style="animation-delay: {anim_delay}s" onclick="cardClick(&quot;{src}&quot;)">
+        <div class="card" data-key="{html.escape(filename, quote=True)}" data-src="{src}" draggable="true"
+             style="animation-delay: {anim_delay}s">
             <span class="del" title="이 차트 삭제" onclick="deleteCard(event, this)">&times;</span>
             <img src="{thumb_src}" alt="{html.escape(alt_text, quote=True)}"
                  loading="lazy" decoding="async">
@@ -1109,7 +1255,7 @@ def update_chart_index(chart_dir):
     _purge_orphan_thumbs(chart_dir, {os.path.basename(f) for f in png_files})
 
     html_content = HTML_TEMPLATE.replace('<!-- INJECT_CARDS -->', cards_html)
-    if not getattr(config, 'WEBCHART_ALLOW_DELETE', True):
+    if not getattr(config, 'WEBCHART_ALLOW_DELETE', False):
         html_content = html_content.replace('<body>', '<body class="no-delete">', 1)
 
     _write_index_atomic(os.path.join(chart_dir, 'index.html'), html_content)

@@ -180,7 +180,7 @@ def get_access_token(force_refresh=False, stale_token=None):
                     config.set_last_token_error(None)
                     logger.info("[Toss] 액세스 토큰 발급 완료")
                     return token
-                logger.error(f"[Toss] 토큰 응답에 access_token 없음: {res.text[:200]}")
+                logger.error(f"[Toss] 토큰 응답에 access_token 없음: {config.mask_sensitive(res.text[:200])}")
                 config.set_last_token_error('AUTH')
                 return None
             else:
@@ -190,10 +190,11 @@ def get_access_token(force_refresh=False, stale_token=None):
                     err = res.json()
                     err_code, err_desc = err.get('error'), err.get('error_description')
                     logger.error(
-                        f"[Toss] 토큰 발급 실패 ({res.status_code}): {err_code} - {err_desc}"
+                        f"[Toss] 토큰 발급 실패 ({res.status_code}): {err_code} - "
+                        f"{config.mask_sensitive(str(err_desc))}"
                     )
                 except Exception:
-                    logger.error(f"[Toss] 토큰 발급 실패 ({res.status_code}): {res.text[:200]}")
+                    logger.error(f"[Toss] 토큰 발급 실패 ({res.status_code}): {config.mask_sensitive(res.text[:200])}")
                 # [추가] 허용 IP(화이트리스트) 미등록 감지: 403 access_denied / "IP ... not allowed"
                 blob = f"{err_code or ''} {err_desc or ''} {res.text[:200]}".lower()
                 if res.status_code == 403 or 'ip address not allowed' in blob or 'access_denied' in blob:
@@ -421,7 +422,8 @@ def resolve_account_seq(force=False):
     config.session.toss_account_seq = seq
     if not config.session.cano:
         config.session.cano = str(chosen.get("accountNo", ""))
-    logger.info(f"[Toss] 사용 계좌: {chosen.get('accountNo')} (seq={seq}, type={chosen.get('accountType')})")
+    from core.session import _mask_account
+    logger.info(f"[Toss] 사용 계좌: {_mask_account(chosen.get('accountNo'))} (seq={seq}, type={chosen.get('accountType')})")
     return seq
 
 
